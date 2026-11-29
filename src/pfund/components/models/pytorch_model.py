@@ -70,11 +70,14 @@ class PyTorchModel[UnderlyingModelT: nn.Module = nn.Module](
     def _encode(self) -> bytes:
         return safetensors.torch.save(self.model.state_dict())
 
-    def _decode(self, data: bytes) -> None:
+    def _decode(self, data: bytes) -> dict[str, Tensor]:
+        return safetensors.torch.load(data)
+
+    def _load_model(self, state: dict[str, Any]) -> None:
         # frame torch's raw strict-load error so architecture drift reads as a
         # pfund message instead of a bare "Missing key(s) in state_dict"
         try:
-            self.model.load_state_dict(safetensors.torch.load(data))
+            self.model.load_state_dict(state)
         except RuntimeError as err:
             raise RuntimeError(
                 f"failed to load saved weights into '{self.name}': the saved "
@@ -82,9 +85,15 @@ class PyTorchModel[UnderlyingModelT: nn.Module = nn.Module](
             ) from err
 
     def _encode_checkpoint(self, checkpoint: dict[str, Any]) -> bytes:
-        # the user owns the checkpoint dict, pfund saves it as is
+        # the user's dict (optimizer, epoch, ...) plus the model's weights, which pfund saves and restores itself
+        key = self._checkpoint_model_key
+        if key in checkpoint:
+            raise ValueError(
+                f"checkpoint key {key!r} is reserved: pfund saves the model's weights itself, "
+                + "pass only the rest, e.g. {'epoch': ..., 'optimizer': optimizer.state_dict()}"
+            )
         buffer = io.BytesIO()
-        torch.save(checkpoint, buffer)
+        torch.save({key: self.model.state_dict(), **checkpoint}, buffer)
         return buffer.getvalue()
 
     def _decode_checkpoint(

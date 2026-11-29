@@ -103,21 +103,25 @@ class JAXModel(BaseModel):
         }
         return save(flat_params)
 
-    def _decode(self, data: bytes) -> None:
+    def _decode(self, data: bytes) -> Any:
+        if self._is_equinox():
+            # equinox deserialises leaves INTO the current model as the template, see _load_model()
+            return data
+
+        from flax.traverse_util import unflatten_dict
+        from safetensors.flax import load
+
+        return unflatten_dict({tuple(k.split("/")): v for k, v in load(data).items()})
+
+    def _load_model(self, state: Any) -> None:
         if self._is_equinox():
             import equinox as eqx
 
             # deserialise leaves INTO the current model as the structural template —
             # like load_state_dict, self.model must already be the right architecture
-            self.model = eqx.tree_deserialise_leaves(io.BytesIO(data), self.model)
+            self.model = eqx.tree_deserialise_leaves(io.BytesIO(state), self.model)
             return
-
-        from flax.traverse_util import unflatten_dict
-        from safetensors.flax import load
-
-        self.variables = unflatten_dict(
-            {tuple(k.split("/")): v for k, v in load(data).items()}
-        )
+        self.variables = state
 
     # --- checkpointing (training state: params + optimizer + bookkeeping) --------
     # The checkpoint is the user's opaque training-state pytree, so there's no

@@ -56,9 +56,9 @@ def _get_caller_source_file_path() -> str | None:
 
 @dataclass(frozen=True)
 class LoadedModel:
-    """The model artifact load() read, what save() continues from, see BacktestModelMixin.save()."""
+    """The model or checkpoint load() / load_checkpoint() read, what save() continues from, see BacktestModelMixin.save()."""
 
-    # sha256 of the weights read, so save() can tell whether they were trained since
+    # sha256 of the loaded model as model._encode() re-encodes it, so save() can tell whether it was trained since
     sha256: str
     # what the loaded model was trained on, oldest first, the history a save() continues
     trained_on: tuple[TrainedOn, ...]
@@ -81,13 +81,15 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     # adapters set their format's extension, a user model subclassing BaseModel directly can override them
     _artifact_extension: ClassVar[str] = ".bin"
     _checkpoint_extension: ClassVar[str] = ".bin"
+    # the checkpoint dict's key of the model's state, saved by _encode_checkpoint() and loaded by load_checkpoint(), not the user's
+    _checkpoint_model_key: ClassVar[str] = "model"
 
     def __init__(self, model: UnderlyingModelT, *args: Any, **kwargs: Any):
         self.__mixin_post_init__(ComponentType.model, model, *args, **kwargs)
         self.model: UnderlyingModelT = model
         # what the saved model was trained on, oldest first, set by load() and save(), see trained_on
         self._trained_on: list[TrainedOn] = []
-        # the model artifact load() read, None if nothing was loaded
+        # the model or checkpoint load() / load_checkpoint() read, None if nothing was loaded
         self._loaded: LoadedModel | None = None
         # Built-in adapters otherwise resolve their source artifact to this
         # pfund file. Capture the user's construction site here so both
@@ -218,7 +220,12 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     def _encode(self) -> bytes: ...
 
     @abstractmethod
-    def _decode(self, data: bytes) -> None: ...
+    def _decode(self, data: bytes) -> Any:
+        """The model's state from the bytes _encode() produced, e.g. a state_dict, without loading it."""
+
+    @abstractmethod
+    def _load_model(self, state: Any) -> None:
+        """Loads a decoded state into the model, e.g. load_state_dict()."""
 
     def load(self, artifact_path: str | Path | None = None) -> None:
         """Loads the saved model's weights and what it was trained on, the loaded file is logged by load_artifact().
@@ -245,9 +252,10 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 f"'{self.name}' saved model is stale: {reason}; "
                 + "retrain and save() it if the change affects the model"
             )
-        self._decode(data)
+        self._load_model(self._decode(data))
         self._loaded = LoadedModel(
-            sha256=hashlib.sha256(data).hexdigest(),
+            # re-encoded, not the file's bytes: e.g. joblib doesn't reproduce an sklearn model's bytes after a load
+            sha256=hashlib.sha256(self._encode()).hexdigest(),
             trained_on=tuple(metadata.trained_on) if metadata else (),
         )
         self._trained_on = list(self._loaded.trained_on)

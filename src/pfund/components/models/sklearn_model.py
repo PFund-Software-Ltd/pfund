@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     class _Predictor(Protocol):
         def predict(self, X: Any, *args: Any, **kwargs: Any) -> NDArray[Any]: ...
 
+
 import io
 
 import joblib
@@ -32,5 +33,8 @@ class SKLearnModel[UnderlyingModelT: BaseEstimator = BaseEstimator](
         joblib.dump(self.model, buffer)
         return buffer.getvalue()
 
-    def _decode(self, data: bytes) -> None:
-        self.model = joblib.load(io.BytesIO(data))
+    def _decode(self, data: bytes) -> UnderlyingModelT:
+        return joblib.load(io.BytesIO(data))
+
+    def _load_model(self, state: UnderlyingModelT) -> None:
+        self.model = state

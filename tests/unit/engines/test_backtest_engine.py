@@ -1097,7 +1097,7 @@ class TestTrainedOn:
         self, split_engine: BacktestEngine, split_model: Any
     ):
         with split_engine.use_split("train"):
-            trained_on = split_model._get_trained_on()
+            [trained_on] = split_model._get_trained_on()
 
         assert trained_on.part == "train"
         assert trained_on.fold is None
@@ -1105,7 +1105,7 @@ class TestTrainedOn:
 
     def test_trainval_is_allowed(self, split_engine: BacktestEngine, split_model: Any):
         with split_engine.use_split("trainval"):
-            trained_on = split_model._get_trained_on()
+            [trained_on] = split_model._get_trained_on()
 
         assert trained_on.intervals == [(SPLIT_DATES[0], SPLIT_DATES[9])]
 
@@ -1131,7 +1131,7 @@ class TestTrainedOn:
 
         assert engine.context._active_split == ("train", None)
         assert _x_values(model) == list(range(10))
-        assert model._get_trained_on().part == "train"
+        assert model._get_trained_on()[-1].part == "train"
 
     def test_all_train_split_is_explicit(self, mocker: MockerFixture):
         engine = BacktestEngine(
@@ -1143,7 +1143,7 @@ class TestTrainedOn:
         warning = mocker.patch.object(model.logger, "warning")
 
         with engine.use_split("train"):
-            trained_on = model._get_trained_on()
+            [trained_on] = model._get_trained_on()
 
         assert trained_on.part == "train"
         assert trained_on.intervals == [
@@ -1159,7 +1159,7 @@ class TestTrainedOn:
         )
         model = _seed_model(engine)
 
-        trained_on = model._get_trained_on()
+        [trained_on] = model._get_trained_on()
 
         assert trained_on.part == "train"
         assert trained_on.intervals == [
@@ -1214,6 +1214,8 @@ class TestTrainedOnProperty:
             split_model._feed, "load_artifact", return_value=(b"model", metadata)
         )
         mocker.patch.object(split_model, "_decode")
+        mocker.patch.object(split_model, "_load_model")
+        mocker.patch.object(split_model, "_encode", return_value=b"model")
 
         split_model.load()
 

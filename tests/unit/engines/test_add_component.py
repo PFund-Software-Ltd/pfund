@@ -43,7 +43,10 @@ class MyModel(pf.Model):
     def _encode(self) -> bytes:
         return b""
 
-    def _decode(self, data: bytes) -> None:
+    def _decode(self, data: bytes) -> Any:
+        return data
+
+    def _load_model(self, state: Any) -> None:
         pass
 
 
