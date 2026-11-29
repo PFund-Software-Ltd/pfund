@@ -39,7 +39,8 @@ class PyTorchModel[UnderlyingModelT: nn.Module = nn.Module](
     def to_tensor(self, X: Tensor | np.ndarray | pl.DataFrame) -> Tensor:
         """Coerce X to a tensor matching the model's dtype and device.
 
-        Accepts a torch.Tensor (passed through), a numpy array, or a polars dataframe.
+        Accepts a torch.Tensor, a numpy array, or a polars dataframe. Float inputs are
+        cast to the model's dtype, integer/bool inputs keep theirs, all move to its device.
         """
         # align the input with the model's device AND dtype (e.g. after
         # model.to("cuda") or a float64/bf16 model), else self.model(X) raises on
@@ -52,37 +53,81 @@ class PyTorchModel[UnderlyingModelT: nn.Module = nn.Module](
             device, dtype = torch.device("cpu"), torch.float32
 
         if isinstance(X, torch.Tensor):
-            return X.to(device=device, dtype=dtype)
-        if isinstance(X, np.ndarray):
-            array = X
+            tensor = X
+        elif isinstance(X, np.ndarray):
+            tensor = torch.tensor(X)
         elif isinstance(X, pl.DataFrame):
             # PFund keeps bar keys in feature dataframes for row alignment, but
             # date/product/resolution are not numerical model inputs.
             key_cols = [col for col in BAR_KEY_COLS if col in X.columns]
-            array = X.drop(key_cols).to_numpy()
+            tensor = torch.tensor(X.drop(key_cols).to_numpy())
         else:
             raise TypeError(
                 f"unsupported data type for '{X.__class__.__name__}'; "
                 + "predict() accepts a torch.Tensor, numpy array, or polars dataframe"
             )
-        return torch.tensor(array, dtype=dtype, device=device)
+        # only float inputs take the model's dtype: integer/bool inputs are indices or
+        # masks (e.g. nn.Embedding needs Long), casting them to float breaks the model
+        is_float = tensor.is_floating_point()
+        return tensor.to(device=device, dtype=dtype if is_float else None)
+
+    @staticmethod
+    def _get_tied_keys(state: dict[str, Tensor]) -> set[str]:
+        """Keys of a state_dict whose tensor is the same tensor as an earlier key's, e.g. tied weights."""
+        seen: set[tuple[Any, ...]] = set()
+        tied_keys: set[str] = set()
+        for key, tensor in state.items():
+            # empty tensors all have data_ptr 0, they share nothing
+            if tensor.numel() == 0:
+                continue
+            identity = (
+                tensor.untyped_storage().data_ptr(),
+                tensor.storage_offset(),
+                tuple(tensor.shape),
+                tensor.stride(),
+            )
+            if identity in seen:
+                tied_keys.add(key)
+            else:
+                seen.add(identity)
+        return tied_keys
 
     def _encode(self) -> bytes:
-        return safetensors.torch.save(self.model.state_dict())
+        # safetensors refuses tensors that share memory (e.g. head.weight = emb.weight) and
+        # non-contiguous ones: save each tied tensor once, the module re-ties it on load
+        state = self.model.state_dict()
+        tied_keys = self._get_tied_keys(state)
+        return safetensors.torch.save(
+            {
+                key: tensor.contiguous()
+                for key, tensor in state.items()
+                if key not in tied_keys
+            }
+        )
 
     def _decode(self, data: bytes) -> dict[str, Tensor]:
         return safetensors.torch.load(data)
 
     def _load_model(self, state: dict[str, Any]) -> None:
-        # frame torch's raw strict-load error so architecture drift reads as a
+        # frame torch's raw load error so architecture drift reads as a
         # pfund message instead of a bare "Missing key(s) in state_dict"
+        error_msg = (
+            f"failed to load saved weights into '{self.name}': the saved "
+            + "state_dict does not match the current model architecture"
+        )
         try:
-            self.model.load_state_dict(state)
+            # strict=False: _encode() drops tied copies, loading the kept key fills them too.
+            # size mismatches still raise here, missing/unexpected keys are checked below
+            result = self.model.load_state_dict(state, strict=False)
         except RuntimeError as err:
+            raise RuntimeError(error_msg) from err
+        tied_keys = self._get_tied_keys(self.model.state_dict())
+        missing_keys = set(result.missing_keys) - tied_keys
+        if missing_keys or result.unexpected_keys:
             raise RuntimeError(
-                f"failed to load saved weights into '{self.name}': the saved "
-                + "state_dict does not match the current model architecture"
-            ) from err
+                f"{error_msg}, missing keys: {sorted(missing_keys)}, "
+                + f"unexpected keys: {result.unexpected_keys}"
+            )
 
     def _encode_checkpoint(self, checkpoint: dict[str, Any]) -> bytes:
         # the user's dict (optimizer, epoch, ...) plus the model's weights, which pfund saves and restores itself
