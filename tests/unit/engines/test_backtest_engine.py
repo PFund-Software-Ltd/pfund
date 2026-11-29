@@ -1024,7 +1024,7 @@ class TestUseSplit:
 
         assert split_model.df.get_column("x").to_list() == list(range(10))
         assert split_engine.context._active_split is None
-        with pytest.raises(RuntimeError, match="No dataset split is active"):
+        with pytest.raises(RuntimeError, match="needs a dataset split"):
             _x_values(split_model)
 
     def test_clear_split_without_a_split_is_a_no_op(

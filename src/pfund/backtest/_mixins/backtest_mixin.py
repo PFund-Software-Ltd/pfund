@@ -154,10 +154,18 @@ class BacktestMixin(ComponentMixin):
         data_category: DataCategory | str | None = DataCategory.MARKET_DATA,
         window_size: int | None = None,
     ) -> pl.DataFrame:
-        """Requires an active split when reading a built component's features."""
-        # During build, child components compute signals over the full range.
-        if kind == "features" and self._is_built:
-            _ = self.context.active_split
+        """Raises on reading X (the features) after build with no split in use, see engine.use_split().
+
+        X is what a model is fit and predicted on, so reading it over the whole range would silently
+        include the val and test rows. Every other kind (e.g. model.df) stays readable over the whole range,
+        e.g. to build a target y before use_split(). During build, X is read over the whole range,
+        since child components compute their signals there before any split can be chosen.
+        """
+        is_getting_X_after_built = kind == "features" and self._is_built
+        if is_getting_X_after_built and self.context._active_split is None:
+            raise RuntimeError(
+                f"{self.name}.X needs a dataset split, call engine.use_split() first"
+            )
         return super().get_df(
             kind=kind, data_category=data_category, window_size=window_size
         )
