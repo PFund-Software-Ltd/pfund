@@ -314,13 +314,14 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             raise RuntimeError(
                 f"{self.name} has not built yet, call engine.build() first"
             )
+        # set first: a component's data hash includes the active split, e.g. checked by a model's in-sample warning
+        self.context.set_active_split((part, fold))
         try:
             cast("BacktestMixin", self._backtestee)._use_split(part, fold)
         except Exception:
-            # e.g. a child has no rows in the part: undo the components already split
+            # e.g. a child has no rows in the part: undo the components already split and the active split
             self.clear_split()
             raise
-        self.context.set_active_split((part, fold))
         return _SplitScope(self)
 
     def clear_split(self) -> None:

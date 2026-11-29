@@ -24,3 +24,9 @@ class StaleArtifactError(PFundError):
     """Raised when a stored artifact was written by a different version of the component's code"""
 
     pass
+
+
+class InSampleWarning(UserWarning):
+    """Warned when a loaded model is used on the split it was trained on, i.e. its signals there are in-sample"""
+
+    pass

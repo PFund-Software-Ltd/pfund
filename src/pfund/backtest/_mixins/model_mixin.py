@@ -4,10 +4,13 @@ from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
+    from pfund.backtest.cv.dataset_splits import SplitPart
     from pfund.components.models.model_base import BaseModel
 
 import datetime
 import hashlib
+import os
+import warnings
 from pathlib import Path
 
 from pydantic import BaseModel as PydanticModel
@@ -16,6 +19,7 @@ from pfund.backtest._mixins.backtest_mixin import BacktestMixin
 from pfund.backtest.cv.dataset_splits import DatasetSplits, FoldNum
 from pfund.backtest.cv.recipe import SplitRecipe
 from pfund.enums import ArtifactType
+from pfund.errors import InSampleWarning
 
 
 class TrainedOn(PydanticModel):
@@ -73,6 +77,74 @@ class BacktestModelMixin(BacktestMixin):
                 ) from None
         super()._materialize()
 
+    def load(self, artifact_path: str | Path | None = None) -> None:
+        """Loads the saved model, see BaseModel.load(), and warns if the split in use overlaps what it was trained on."""
+        cast("BaseModel", super()).load(artifact_path)
+        self._warn_if_in_sample(self.context._active_split)
+
+    @override
+    def _use_split(self, part: SplitPart, fold: FoldNum | None = None) -> None:
+        super()._use_split(part, fold)
+        self._warn_if_in_sample((part, fold))
+
+    def _warn_if_in_sample(
+        self, split: tuple[SplitPart, FoldNum | None] | None
+    ) -> None:
+        """Warns if the split's intervals overlap the loaded model's trained_on intervals, i.e. its signals there are in-sample.
+
+        Not if the split is exactly the model's last trained_on entry (same data, recipe, part, fold),
+        i.e. its training continues, e.g. resumed from a checkpoint.
+        Checked when a model is loaded and when a split is used, either can come first.
+        """
+        model_metadata = cast("BaseModel", self)._model_metadata
+        if split is None or model_metadata is None or not model_metadata.trained_on:
+            return
+        part, fold = split
+        # the split is exactly what the model was last trained on, i.e. training continues, e.g. from a checkpoint
+        is_resumed_training = part in (
+            "train",
+            "trainval",
+        ) and model_metadata.trained_on[-1].model_dump(
+            mode="json"
+        ) == self._build_trained_on(part, fold).model_dump(mode="json")
+        if is_resumed_training:
+            return
+        # the trained_on entries' intervals merged, i.e. every time range the model has seen
+        seen: list[tuple[datetime.datetime, datetime.datetime]] = []
+        for start, end in sorted(
+            interval
+            for entry in model_metadata.trained_on
+            for interval in entry.intervals
+        ):
+            if seen and start <= seen[-1][1]:
+                seen[-1] = (seen[-1][0], max(seen[-1][1], end))
+            else:
+                seen.append((start, end))
+        overlaps = [
+            (max(seen_start, start), min(seen_end, end))
+            for seen_start, seen_end in seen
+            for start, end in self.dataset_splits.intervals(part, fold)
+            if max(seen_start, start) < min(seen_end, end)
+        ]
+        if not overlaps:
+            return
+        import pfund_kit
+
+        import pfund
+
+        in_fold = "" if fold is None else f" (fold {fold})"
+        intervals = ", ".join(f"[{start}, {end})" for start, end in overlaps)
+        warnings.warn(
+            f"'{self.name}' was trained on rows of the {part!r} set{in_fold}: {intervals}, "
+            + "its signals there are in-sample",
+            InSampleWarning,
+            # point at the user's code, past pfund's frames
+            skip_file_prefixes=(
+                os.path.dirname(pfund.__file__),
+                os.path.dirname(pfund_kit.__file__),
+            ),
+        )
+
     def save(self) -> None:
         """Persists the trained model, stamped with what it was trained on, see _get_trained_on().
 
@@ -88,9 +160,10 @@ class BacktestModelMixin(BacktestMixin):
 
     def _is_untrained_since_load(self, artifact: bytes) -> bool:
         """Whether the model's weights (`artifact`, its _encode()) are the loaded model's or checkpoint's, i.e. not trained since."""
-        loaded = cast("BaseModel", self)._loaded
+        model_metadata = cast("BaseModel", self)._model_metadata
         return (
-            loaded is not None and loaded.sha256 == hashlib.sha256(artifact).hexdigest()
+            model_metadata is not None
+            and model_metadata.sha256 == hashlib.sha256(artifact).hexdigest()
         )
 
     def _get_trained_on(self) -> list[TrainedOn]:
@@ -108,19 +181,32 @@ class BacktestModelMixin(BacktestMixin):
             ValueError: the split in use is the val or test set.
         """
         model = cast("BaseModel", self)
-        trained_on = list(model._loaded.trained_on) if model._loaded else []
+        trained_on = (
+            list(model._model_metadata.trained_on) if model._model_metadata else []
+        )
         if self._is_untrained_since_load(model._encode()):
             return trained_on
-        dataset_splits = self.dataset_splits
         part, fold = self.active_split
         if part in ("val", "test"):
             raise ValueError(
                 f"'{self.name}' is saved under engine.use_split({part!r}), "
                 + f"a model must not be trained on the {part} set, use 'train' or 'trainval'"
             )
+        current = self._build_trained_on(part, fold)
+        # compared as JSON: a split recipe's method, e.g. an sklearn splitter, has no ==
+        is_same_as_last = bool(trained_on) and trained_on[-1].model_dump(
+            mode="json"
+        ) == current.model_dump(mode="json")
+        return trained_on if is_same_as_last else [*trained_on, current]
+
+    def _build_trained_on(
+        self, part: Literal["train", "trainval"], fold: FoldNum | None
+    ) -> TrainedOn:
+        """The TrainedOn entry of training on `part` (and `fold`) of the engine's current data range and split recipe."""
+        dataset_splits = self.dataset_splits
         context = self.context
         assert context.data_start is not None and context.data_end is not None
-        current = TrainedOn(
+        return TrainedOn(
             data_sha256=self._data_sha256,
             data_start=context.data_start,
             data_end=context.data_end,
@@ -129,11 +215,6 @@ class BacktestModelMixin(BacktestMixin):
             fold=fold,
             intervals=dataset_splits.intervals(part, fold),
         )
-        # compared as JSON: a split recipe's method, e.g. an sklearn splitter, has no ==
-        is_same_as_last = bool(trained_on) and trained_on[-1].model_dump(
-            mode="json"
-        ) == current.model_dump(mode="json")
-        return trained_on if is_same_as_last else [*trained_on, current]
 
     def load_checkpoint(
         self,
@@ -201,13 +282,14 @@ class BacktestModelMixin(BacktestMixin):
         # like BaseModel.load(): the model's state goes into the model (load_state_dict copies it onto its device),
         # the user gets the rest, and a save() continues from the checkpoint's trained_on
         model._load_model(checkpoint.pop(model._checkpoint_model_key))
-        from pfund.components.models.model_base import LoadedModel
+        from pfund.components.models.model_base import LoadedModelMetadata
 
-        model._loaded = LoadedModel(
+        model._model_metadata = LoadedModelMetadata(
             sha256=hashlib.sha256(model._encode()).hexdigest(),
             trained_on=tuple(metadata.trained_on) if metadata else (),
         )
-        model._trained_on = list(model._loaded.trained_on)
+        model._trained_on = list(model._model_metadata.trained_on)
+        self._warn_if_in_sample(self.context._active_split)
         return checkpoint
 
     def save_checkpoint(self, checkpoint: dict[str, Any], step: int) -> None:

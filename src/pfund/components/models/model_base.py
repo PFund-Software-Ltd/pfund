@@ -55,8 +55,8 @@ def _get_caller_source_file_path() -> str | None:
 
 
 @dataclass(frozen=True)
-class LoadedModel:
-    """The model or checkpoint load() / load_checkpoint() read, what save() continues from, see BacktestModelMixin.save()."""
+class LoadedModelMetadata:
+    """Metadata of the model or checkpoint load() / load_checkpoint() read, what save() continues from, see BacktestModelMixin.save()."""
 
     # sha256 of the loaded model as model._encode() re-encodes it, so save() can tell whether it was trained since
     sha256: str
@@ -89,8 +89,8 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         self.model: UnderlyingModelT = model
         # what the saved model was trained on, oldest first, set by load() and save(), see trained_on
         self._trained_on: list[TrainedOn] = []
-        # the model or checkpoint load() / load_checkpoint() read, None if nothing was loaded
-        self._loaded: LoadedModel | None = None
+        # metadata of the model or checkpoint load() / load_checkpoint() read, None if nothing was loaded
+        self._model_metadata: LoadedModelMetadata | None = None
         # Built-in adapters otherwise resolve their source artifact to this
         # pfund file. Capture the user's construction site here so both
         # PyTorchModel(model) and automatic wrapping retain user provenance.
@@ -253,12 +253,12 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 + "retrain and save() it if the change affects the model"
             )
         self._load_model(self._decode(data))
-        self._loaded = LoadedModel(
+        self._model_metadata = LoadedModelMetadata(
             # re-encoded, not the file's bytes: e.g. joblib doesn't reproduce an sklearn model's bytes after a load
             sha256=hashlib.sha256(self._encode()).hexdigest(),
             trained_on=tuple(metadata.trained_on) if metadata else (),
         )
-        self._trained_on = list(self._loaded.trained_on)
+        self._trained_on = list(self._model_metadata.trained_on)
 
     @property
     def trained_on(self) -> list[TrainedOn]:
