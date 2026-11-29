@@ -9,10 +9,10 @@ if TYPE_CHECKING:
 import io
 import pickle
 
-import numpy as np
-import polars as pl
 import jax
 import jax.numpy as jnp
+import numpy as np
+import polars as pl
 
 from pfund.components.bar_dataframe import KEY_COLS as BAR_KEY_COLS
 from pfund.components.models.model_base import BaseModel
@@ -40,6 +40,9 @@ class JAXModel(BaseModel):
     current `self.model`, so its architecture must already match (like
     torch's load_state_dict).
     """
+
+    # the artifact is safetensors (flax) or equinox's serialised leaves, so it keeps BaseModel's ".bin"
+    _checkpoint_extension = ".pkl"
 
     variables: Any = None
 
@@ -124,17 +127,30 @@ class JAXModel(BaseModel):
         self.variables = state
 
     # --- checkpointing (training state: params + optimizer + bookkeeping) --------
-    # The checkpoint is the user's opaque training-state pytree, so there's no
-    # equinox/flax branch here. pickle (not orbax/msgpack): it's a single blob like
-    # the torch path and preserves node types, so optax opt_state NamedTuples
-    # round-trip intact and optimizer.update() resumes — a target-less orbax/msgpack
-    # restore would flatten them to dicts and break resume.
+    # pickle (not orbax/msgpack): it's a single blob like the torch path and preserves
+    # node types, so optax opt_state NamedTuples round-trip intact and optimizer.update()
+    # resumes — a target-less orbax/msgpack restore would flatten them to dicts and break resume.
 
     def _encode_checkpoint(self, checkpoint: dict[str, Any]) -> bytes:
-        # the user owns the checkpoint pytree, pfund saves it as is
-        return pickle.dumps(checkpoint)
+        # the user's dict (optimizer, epoch, ...) plus the model's state, which pfund saves and
+        # restores itself: load_checkpoint() pops it and passes it to _load_model()
+        key = self._checkpoint_model_key
+        if key in checkpoint:
+            raise ValueError(
+                f"checkpoint key {key!r} is reserved: pfund saves the model's state itself, "
+                + "pass only the rest, e.g. {'epoch': ..., 'opt_state': opt_state}"
+            )
+        # the decoded form is what _load_model() takes: serialised leaves for equinox, variables for flax
+        return pickle.dumps({key: self._decode(self._encode()), **checkpoint})
 
-    def _decode_checkpoint(self, data: bytes) -> dict[str, Any]:
-        # pfund wrote this blob; pickle rebuilds the pytree's node types as-is, so
-        # optax opt_state NamedTuples survive and optimizer.update() can resume.
+    def _decode_checkpoint(
+        self, data: bytes, *, weights_only: bool = True
+    ) -> dict[str, Any]:
+        # pickle has no restricted mode like torch's weights_only=True: loading a pickle can run code,
+        # so it's only done when the caller says the checkpoint is trusted
+        if weights_only:
+            raise ValueError(
+                f"'{self.name}' checkpoints are pickles, which can run code when loaded; "
+                + "pass weights_only=False to load_checkpoint() for a checkpoint you trust"
+            )
         return pickle.loads(data)
