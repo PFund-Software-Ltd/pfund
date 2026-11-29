@@ -16,7 +16,6 @@ mtflow = false
 pfeed = false
 pfund-blocks = false
 pfund-kit = false
-uv-build = false
 
 [[package]]
 name = "afterpython"
@@ -2488,6 +2487,7 @@ dependencies = [
     { name = "numba" },
     { name = "pfeed" },
     { name = "pfund-blocks" },
+    { name = "pfund-kit" },
 ]
 
 [package.optional-dependencies]
@@ -2523,6 +2523,7 @@ requires-dist = [
     { name = "pfeed", extras = ["ray"], marker = "python_full_version < '3.15' and extra == 'ray'", specifier = ">=0.0.25" },
     { name = "pfund-blocks", specifier = ">=0.0.7" },
     { name = "pfund-bybit", extras = ["data"], marker = "extra == 'bybit'", specifier = ">=0.0.4" },
+    { name = "pfund-kit", specifier = ">=0.1.26" },
     { name = "safetensors", marker = "extra == 'torch'", specifier = ">=0.8.0" },
     { name = "scikit-learn", marker = "extra == 'sklearn'", specifier = ">=1.9.1" },
     { name = "ta-lib", marker = "extra == 'ta-lib'", specifier = ">=0.8.3" },
@@ -2568,7 +2569,7 @@ data = [
 
 [[package]]
 name = "pfund-kit"
-version = "0.1.25"
+version = "0.1.26"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2583,9 +2584,9 @@ dependencies = [
     { name = "tqdm" },
     { name = "trogon", marker = "sys_platform != 'emscripten'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/10/f0/086ddb273c159123f99bb882d11266531b63e4ed92c96d429bad2aef0086/pfund_kit-0.1.25.tar.gz", hash = "sha256:f0d615fad7dbcd6cfbffc4db66611440e22c9a174362142fc90e249bdf89b775", size = 54795, upload-time = "2026-11-10T04:52:49.78Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1c/f7/3cd08b4678c68e55e016e37133934d01f0c33c29d1ac3eef3d7f1f475b45/pfund_kit-0.1.26.tar.gz", hash = "sha256:c08f34d10f53725ed34866f2ee11f09e9602a503ad38e97a9338fa8fe25abc1b", size = 55463, upload-time = "2026-11-29T09:30:13.265Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/79/2d/e819986fd232b1dd32ed514df129d02bf39e68cab7e3dd925ea42770cee1/pfund_kit-0.1.25-py3-none-any.whl", hash = "sha256:8f0543fec59b179d10411ffe2cfe460a5292f249cafb82101d20717df4818cd6", size = 69417, upload-time = "2026-11-10T04:52:48.638Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/5a/a8b895df51b0c5acf62cf4cc2a2f466c116e1e0e0c129bc23a93c6fdce6d/pfund_kit-0.1.26-py3-none-any.whl", hash = "sha256:03f66c16fc4a339da604543f28cd5a06e80f7547dc8c89e3958d0f73cc0c02bf", size = 70366, upload-time = "2026-11-29T09:30:12.129Z" },
 ]
 
 [[package]]
