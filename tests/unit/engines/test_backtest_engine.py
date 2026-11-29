@@ -1024,7 +1024,7 @@ class TestUseSplit:
 
         assert split_model.df.get_column("x").to_list() == list(range(10))
         assert split_engine.context._active_split is None
-        with pytest.raises(RuntimeError, match=r"call engine.use_split\(\)"):
+        with pytest.raises(RuntimeError, match="No dataset split is active"):
             _x_values(split_model)
 
     def test_clear_split_without_a_split_is_a_no_op(
@@ -1079,7 +1079,7 @@ class TestApplySplit:
     def test_requires_an_active_split(
         self, split_engine: BacktestEngine, split_model: Any
     ):
-        with pytest.raises(RuntimeError, match=r"call engine.use_split\(\) before"):
+        with pytest.raises(RuntimeError, match="No dataset split is active"):
             split_engine.apply_split(pl.Series("y", list(range(10))))
 
     def test_rejects_data_aligned_with_the_split_x(
@@ -1110,7 +1110,7 @@ class TestTrainedOn:
         assert trained_on.intervals == [(SPLIT_DATES[0], SPLIT_DATES[9])]
 
     def test_no_split_in_use_is_rejected(self, split_model: Any):
-        with pytest.raises(RuntimeError, match="no split in use"):
+        with pytest.raises(RuntimeError, match="No dataset split is active"):
             split_model._get_trained_on()
 
     @pytest.mark.parametrize("part", ["val", "test"])
