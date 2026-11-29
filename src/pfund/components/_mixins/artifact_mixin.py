@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
-    from pfund._pfeed_source.component.data_handler import PFundComponentDataMetadata
+    from pfund._pfeed_source.component.data_handler import DatasetArtifactMetadata
     from pfund.components._mixins.component_mixin import ComponentMixin
 
 import hashlib
@@ -29,9 +29,7 @@ def _normalize_source(source: str) -> str:
     except SyntaxError:
         return source
     for node in ast.walk(tree):
-        if not isinstance(
-            node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-        ):
+        if not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         # same rule as ast.get_docstring(): a string literal as the first statement of the body
         first = node.body[0] if node.body else None
@@ -115,7 +113,8 @@ class ArtifactMixin:
         - `_component_sha256` answers "were these produced by this component as it is set up now?",
           i.e. the same params, config and children.
         - `_source_sha256` answers "were these produced by the code that's running now?"
-        - the data range answers "were these produced on the data this run uses?", trading df only.
+        - the data selection (incl. the data range) needs no stamp: the trading df, model and checkpoints
+          are stored in the selection's own data={data_sha256} dir, see _data_sha256.
         See _get_stale_reason().
         """
         try:
@@ -154,7 +153,9 @@ class ArtifactMixin:
     @property
     def _data_sha256(self) -> str:
         # dir-name key only (data=<hash>), unique per component; 64 bits leaves collisions negligible
-        return hashlib.sha256(stable_dumps(self._data_fields()).encode()).hexdigest()[:16]
+        return hashlib.sha256(stable_dumps(self._data_fields()).encode()).hexdigest()[
+            :16
+        ]
 
     def get_artifact_stamp(self) -> dict[str, str]:
         """Return the component, source and data hashes, also callable through ActorProxy."""
@@ -164,18 +165,13 @@ class ArtifactMixin:
             "data_sha256": self._data_sha256,
         }
 
-    def _get_stale_reason(
-        self,
-        metadata: PFundComponentDataMetadata | None,
-        *,
-        check_data_range: bool = False,
-    ) -> str | None:
+    def _get_stale_reason(self, metadata: DatasetArtifactMetadata | None) -> str | None:
         """Why an artifact stamped with `metadata` doesn't belong to the component as it runs now, None if it does.
+
+        The data selection (incl. the data range) isn't checked: the artifact is found in its data={data_sha256} dir.
 
         Args:
             metadata: the artifact's per-partition metadata, None if it has none.
-            check_data_range: also require the artifact to be written on the engine's data range,
-                for a trading df, whose rows depend on it. A trained model doesn't.
         """
         if metadata is None:
             return "it has no stamp"
@@ -183,11 +179,4 @@ class ArtifactMixin:
             return "its setup (params, config or child components) has changed"
         if metadata.source_sha256 != self._source_sha256:
             return "its code has changed"
-        context = cast("ComponentMixin", self).context
-        data_range = (context.data_start, context.data_end)
-        if check_data_range and (metadata.data_start, metadata.data_end) != data_range:
-            return (
-                f"it was saved on data range ({metadata.data_start}, {metadata.data_end}), "
-                + f"not on ({data_range[0]}, {data_range[1]})"
-            )
         return None

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, override
+from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
 if TYPE_CHECKING:
     import equinox as eqx
@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from sklearn.base import BaseEstimator
     from torch import Tensor
 
+    from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
     from pfund.backtest._mixins.model_mixin import TrainedOn
 
     type UnderlyingModel = nn.Module | BaseEstimator | linen.Module | eqx.Module
@@ -215,6 +216,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
             raise TypeError(
                 f"saved model for '{self.name}' returned {type(data).__name__}, expected bytes"
             )
+        metadata = cast("ModelArtifactMetadata | None", metadata)
         # warn only: the trained weights are still valid data, the user decides whether to retrain
         if reason := self._get_stale_reason(metadata):
             self.logger.warning(

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 if TYPE_CHECKING:
     import polars as pl
 
+    from pfund._pfeed_source.component.data_handler import DataArtifactMetadata
     from pfund.typing import Component
 
 import narwhals as nw
@@ -66,7 +67,9 @@ class DataFrameMixin(ComponentBaseMixin):
                 f"no saved trading df found for '{self.name}'; call save_df() first"
             )
         component = cast("Component", self)
-        if reason := component._get_stale_reason(metadata, check_data_range=True):
+        if reason := component._get_stale_reason(
+            cast("DataArtifactMetadata | None", metadata)
+        ):
             self.logger.warning(f"'{self.name}' saved trading df is stale: {reason}")
         return cast("pl.LazyFrame", data)
 

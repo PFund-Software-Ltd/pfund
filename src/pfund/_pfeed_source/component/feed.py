@@ -8,8 +8,8 @@ if TYPE_CHECKING:
     from pfeed.io.blob_io import BlobIO
 
     from pfund._pfeed_source.component.data_handler import (
+        ArtifactMetadata,
         PFundComponentDataHandler,
-        PFundComponentDataMetadata,
     )
     from pfund.typing import Component
 
@@ -182,7 +182,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         run: str | None = ...,
         checkpoint_step: int | None = ...,
         include_metadata: Literal[True],
-    ) -> tuple[pl.LazyFrame | bytes | None, PFundComponentDataMetadata | None]: ...
+    ) -> tuple[pl.LazyFrame | bytes | None, ArtifactMetadata | None]: ...
 
     def load_artifact(
         self,
@@ -196,7 +196,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
     ) -> (
         pl.LazyFrame
         | bytes
-        | tuple[pl.LazyFrame | bytes | None, PFundComponentDataMetadata | None]
+        | tuple[pl.LazyFrame | bytes | None, ArtifactMetadata | None]
         | None
     ):
         """Read a component artifact back from the storage save_artifact() writes to, eagerly.

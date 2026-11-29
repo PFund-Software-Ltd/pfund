@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, assert_never, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Self, assert_never, cast
 
 if TYPE_CHECKING:
-    from pfeed.io.base_io import Partition
+    from pfeed.io.base_io import Metadata as IOMetadata, Partition
 
     from pfund._pfeed_source.component.data_model import (
         CheckpointArtifact,
@@ -13,6 +13,7 @@ if TYPE_CHECKING:
         SourceArtifact,
     )
     from pfund.components.models.model_base import BaseModel
+    from pfund.typing import Component
 
 import datetime
 import json
@@ -32,40 +33,94 @@ from pfund.backtest._mixins.model_mixin import TrainedOn
 from pfund.enums import ArtifactType
 
 
-class PFundComponentDataMetadata(BaseDataMetadata):
+class ArtifactMetadata(BaseDataMetadata):
     """pfeed's per-partition metadata of a component artifact, i.e. the IO's commit marker.
 
-    The component's own metadata is written once in pfund's metadata.json, not per artifact, see _write_component_metadata().
+    One class per artifact kind, mirroring the data models (see PFundComponentDataModel.Metadata),
+    so each artifact is stamped only with what is relevant to it.
+    This base is the stamp of pfund's metadata.json: it already holds the component's own metadata
+    (written once per run, not per artifact, see _write_component_metadata()).
     """
 
     created_at: datetime.datetime = Field(default_factory=get_utc_now, frozen=True)
+
+    @classmethod
+    def from_component(cls, component: Component) -> Self:
+        """The stamp of the component's artifact when it is written, overridden by each subclass with its own fields."""
+        return cls()
+
+
+class SourceArtifactMetadata(ArtifactMetadata):
+    """The stamp of source.py, not checked on load: it tells which code the file is,
+    matching the source_sha256 of the artifacts that code wrote, see DatasetArtifactMetadata.
+    """
+
+    source_sha256: str | None = None
+
+    @classmethod
+    def from_component(cls, component: Component) -> Self:
+        return cls(source_sha256=component._source_sha256)
+
+
+class DatasetArtifactMetadata(ArtifactMetadata):
+    """The stamp of an artifact of a data selection (see DatasetArtifact), checked on load, see _get_stale_reason().
+
+    No data range: the artifact's data={data_sha256} dir already hashes it, see ArtifactMixin._data_fields().
+    """
+
     # hash of the code that wrote the artifact (component._source_sha256), stamped per artifact, not in metadata.json:
     # metadata.json is rewritten every run, the artifact only when it is rewritten, so a match means it came from this code.
     # None for an artifact written before it was stamped, i.e. unknown code
     source_sha256: str | None = None
     # hash of the component's setup that wrote the artifact (component._component_sha256), stamped for the same reason:
-    # the component's dir is reused across reruns, so an artifact written with other params/config/data/children is stale
+    # the component's dir is reused across reruns, so an artifact written with other params/config/children is stale
     component_sha256: str | None = Field(
         default=None, validation_alias=AliasChoices("component_sha256", "setup_sha256")
     )
-    # the engine's data range the artifact was written in (component.context.data_start/data_end), stamped for the
-    # same reason: a trading df computed on another range is stale, see TradingStore.materialize()
-    data_start: datetime.date | None = None
-    data_end: datetime.date | None = None
+
+    @classmethod
+    def from_component(cls, component: Component) -> Self:
+        return cls(
+            source_sha256=component._source_sha256,
+            component_sha256=component._component_sha256,
+        )
+
+
+class DataArtifactMetadata(DatasetArtifactMetadata):
+    """The stamp of the trading df."""
+
     # the signal columns of the trading df (component._signal_cols when it is written), stamped with the df:
     # metadata.json is written at build time, before default names are filled in by to_signals().
-    # None for a non-data artifact or a df written before it was stamped
+    # None for a df written before it was stamped
     signal_cols: list[str] | None = None
+
+    @classmethod
+    def from_component(cls, component: Component) -> Self:
+        return cls(
+            source_sha256=component._source_sha256,
+            component_sha256=component._component_sha256,
+            signal_cols=list(component._signal_cols),
+        )
+
+
+class ModelArtifactMetadata(DatasetArtifactMetadata):
+    """The stamp of a trained model and of its checkpoints."""
+
     # the rows the model was trained on, see TrainedOn.
-    # None for a non-model artifact or a model written before it was stamped
+    # None for a model written before it was stamped
     trained_on: TrainedOn | None = None
-    # pfund's metadata.json of the component, attached by PFundComponentDataHandler.read(),
-    # excluded from model_dump(), so it is never written into the per-partition metadata
-    component: dict[str, Any] | None = Field(default=None, exclude=True)
+
+    @classmethod
+    def from_component(cls, component: Component) -> Self:
+        return cls(
+            source_sha256=component._source_sha256,
+            component_sha256=component._component_sha256,
+            trained_on=cast("BaseModel", component).trained_on,
+        )
 
 
 class PFundComponentDataHandler(
-    PFundBaseDataHandler["PFundComponentDataModel", PFundComponentDataMetadata]
+    PFundBaseDataHandler["PFundComponentDataModel", ArtifactMetadata]
 ):
     """Persists pfund component artifacts on file-based storage.
 
@@ -101,7 +156,8 @@ class PFundComponentDataHandler(
                                             checkpoint.pth
     """
 
-    Metadata = PFundComponentDataMetadata
+    # the base of the artifacts' metadata, each artifact is stamped with its data model's own, see PFundComponentDataModel.Metadata
+    Metadata = ArtifactMetadata
     # NOTE: don't confuse them: Metadata above is pfeed's per-partition metadata (the IO's commit marker, _pfeed_metadata.json),
     # the ones below are for pfund's metadata.json of the component, written once per run per component
     METADATA_FILE_NAME: ClassVar[str] = "metadata.json"
@@ -268,25 +324,11 @@ class PFundComponentDataHandler(
         ]
         return lf.sort(sort_cols, maintain_order=True) if sort_cols else lf
 
-    def _create_metadata(self) -> PFundComponentDataMetadata:
-        component = self._data_model.component
-        artifact_type = self._data_model.artifact_type
-        is_trained_artifact = artifact_type in (
-            ArtifactType.model,
-            ArtifactType.checkpoint,
-        )
-        return PFundComponentDataMetadata(
-            component_sha256=component._component_sha256,
-            source_sha256=component._source_sha256,
-            data_start=component.context.data_start,
-            data_end=component.context.data_end,
-            signal_cols=list(component._signal_cols)
-            if artifact_type == ArtifactType.data
-            else None,
-            trained_on=cast("BaseModel", component).trained_on
-            if is_trained_artifact
-            else None,
-        )
+    def _create_metadata(self) -> ArtifactMetadata:
+        return self._data_model.Metadata.from_component(self._data_model.component)
+
+    def _parse_metadata(self, metadata: IOMetadata) -> ArtifactMetadata:
+        return self._data_model.Metadata.model_validate(metadata)
 
     def _write_component_metadata(self) -> None:
         """Writes pfund's metadata.json of the component (what it was in its run), replacing the stored one.
@@ -307,7 +349,7 @@ class PFundComponentDataHandler(
         blob = json.dumps(component_metadata, default=str).encode()
         self._component_metadata_io.write(
             self._create_component_dataset_key(),
-            {(): (blob, self._create_metadata().model_dump(mode="json"))},
+            {(): (blob, ArtifactMetadata().model_dump(mode="json"))},
             file_name=self.METADATA_FILE_NAME,
         )
 
@@ -372,13 +414,10 @@ class PFundComponentDataHandler(
 
     def read(
         self,
-    ) -> tuple[
-        pl.LazyFrame | bytes | None, dict[Partition, PFundComponentDataMetadata]
-    ]:
+    ) -> tuple[pl.LazyFrame | bytes | None, dict[Partition, ArtifactMetadata]]:
         """Reads the component's artifact: a frame for data, bytes for the others (of its step, for a checkpoint).
 
-        Each partition's metadata comes with pfund's metadata.json of the component attached (see its `component`),
-        None if metadata.json isn't stored, e.g. a child's data artifact written before its source (see _build()).
+        pfund's metadata.json of the component isn't included, see PFundComponentFeed.load_metadata().
 
         Returns (None, {}) if it isn't stored.
         """
@@ -398,8 +437,4 @@ class PFundComponentDataHandler(
                 return None, {}
             data = blobs[partition]
             metadata = {partition: self._parse_metadata(blob_metadata[partition])}
-        if metadata:
-            component_metadata = self._read_component_metadata()
-            for md in metadata.values():
-                md.component = component_metadata
         return data, metadata

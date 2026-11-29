@@ -10,13 +10,22 @@ from pathlib import Path
 from pydantic import Field, PrivateAttr
 
 from pfund._pfeed_source.base.data_model import PFundBaseDataModel
-from pfund._pfeed_source.component.data_handler import PFundComponentDataHandler
+from pfund._pfeed_source.component.data_handler import (
+    ArtifactMetadata,
+    DataArtifactMetadata,
+    DatasetArtifactMetadata,
+    ModelArtifactMetadata,
+    PFundComponentDataHandler,
+    SourceArtifactMetadata,
+)
 from pfund.enums import ArtifactType
 from pfund.typing import Component
 
 
 class PFundComponentDataModel(PFundBaseDataModel):
     DataHandler: ClassVar[type[PFundComponentDataHandler]] = PFundComponentDataHandler  # ty: ignore[incompatible-mutable-override]
+    # the artifact's own metadata (pfeed's per-partition stamp), set by each artifact class
+    Metadata: ClassVar[type[ArtifactMetadata]]
 
     component: Component
     # set from the instance's type in model_post_init(), subclasses don't set it themselves
@@ -100,6 +109,8 @@ class PFundComponentDataModel(PFundBaseDataModel):
 # NOTE: the extension is the format pfund serialized the bytes in, data artifacts are frames,
 # their storage format is decided by the IO, so they have no extension
 class SourceArtifact(PFundComponentDataModel):
+    Metadata: ClassVar[type[ArtifactMetadata]] = SourceArtifactMetadata
+
     extension: Literal[".py"] = ".py"  # python source code
 
 
@@ -110,6 +121,8 @@ _EXTENSION_PATTERN = r"^\.[A-Za-z0-9]+$"
 
 class DatasetArtifact(PFundComponentDataModel):
     """An artifact produced from the component's data selection: its trading df, model and checkpoints."""
+
+    Metadata: ClassVar[type[ArtifactMetadata]] = DatasetArtifactMetadata
 
     @property
     def data_sha256_path(self) -> Path:
@@ -122,12 +135,15 @@ class DatasetArtifact(PFundComponentDataModel):
 
 
 class ModelArtifact(DatasetArtifact):
+    Metadata: ClassVar[type[ArtifactMetadata]] = ModelArtifactMetadata
+
     extension: str = Field(pattern=_EXTENSION_PATTERN)
 
 
 class CheckpointArtifact(DatasetArtifact):
     # the dir of the checkpoints in the data selection's dir, see PFundComponentDataHandler._create_dataset_key()
     CHECKPOINTS_DIR_NAME: ClassVar[str] = "checkpoints"
+    Metadata: ClassVar[type[ArtifactMetadata]] = ModelArtifactMetadata
 
     extension: str = Field(pattern=_EXTENSION_PATTERN)
     step: int = Field(ge=0)
@@ -137,6 +153,7 @@ class DataArtifact(DatasetArtifact):
     """The output frame of a component (strategy / model / feature)."""
 
     TRADING_DF_DIR_NAME: ClassVar[str] = "trading_df"
+    Metadata: ClassVar[type[ArtifactMetadata]] = DataArtifactMetadata
 
     @property
     def artifact_dir(self) -> Path:

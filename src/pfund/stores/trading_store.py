@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from pfeed.io.table_io import TableIO, VacuumResult
     from pfund_blocks.datas import BarData
 
+    from pfund._pfeed_source.component.data_handler import DataArtifactMetadata
     from pfund._pfeed_source.component.data_model import DataArtifact
     from pfund.typing import ColumnName, Component
 
@@ -298,8 +299,8 @@ class TradingStore:
 
         Raises:
             FileNotFoundError: the trading_df isn't stored.
-            StaleArtifactError: the trading_df was written with a different setup, by different code
-                or on a different data range, its signals can't be reused, see _get_stale_reason().
+            StaleArtifactError: the trading_df was written with a different setup or by different code,
+                its signals can't be reused, see _get_stale_reason().
         """
         from pfund.errors import StaleArtifactError
 
@@ -309,12 +310,13 @@ class TradingStore:
         )
         if lf is None:
             raise FileNotFoundError(f"no saved trading df found for '{component.name}'")
-        if reason := component._get_stale_reason(metadata, check_data_range=True):
+        metadata = cast("DataArtifactMetadata | None", metadata)
+        if reason := component._get_stale_reason(metadata):
             raise StaleArtifactError(
                 f"'{component.name}' saved trading df is stale: {reason}"
             )
         self._df = cast("pl.LazyFrame", lf).collect()
-        # the names the df was written with, stamped with it, see PFundComponentDataMetadata.signal_cols
+        # the names the df was written with, stamped with it, see DataArtifactMetadata.signal_cols
         if metadata and metadata.signal_cols:
             component.set_signal_cols(metadata.signal_cols)
 

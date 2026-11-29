@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast, override
 
 if TYPE_CHECKING:
+    from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
     from pfund.components.models.model_base import BaseModel
 
 import datetime
@@ -155,7 +156,9 @@ class BacktestModelMixin(BacktestMixin):
                 + f"{type(data).__name__}, expected bytes"
             )
         # warn only, like BaseModel.load(): the user decides whether to resume from it
-        if reason := self._get_stale_reason(metadata):
+        if reason := self._get_stale_reason(
+            cast("ModelArtifactMetadata | None", metadata)
+        ):
             self.logger.warning(
                 f"'{self.name}' checkpoint at step {step} is stale: {reason}"
             )

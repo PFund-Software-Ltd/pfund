@@ -1245,10 +1245,10 @@ class TestTrainedOnProperty:
         self, split_model: Any, mocker: MockerFixture
     ):
         from pfund._pfeed_source.component.data_handler import (
-            PFundComponentDataMetadata,
+            ModelArtifactMetadata,
         )
 
-        metadata = PFundComponentDataMetadata(
+        metadata = ModelArtifactMetadata(
             component_sha256=split_model._component_sha256,
             source_sha256=split_model._source_sha256,
             trained_on=_trained_on((JAN[0], JAN[7])),
