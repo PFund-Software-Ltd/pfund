@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 from abc import ABCMeta
+from collections.abc import Callable
 
 
 class MetaModel(ABCMeta):
