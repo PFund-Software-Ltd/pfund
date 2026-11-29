@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar, cast, override
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import equinox as eqx
     import polars as pl
     import torch.nn as nn
@@ -204,13 +206,26 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     @abstractmethod
     def _decode(self, data: bytes) -> None: ...
 
-    def load(self) -> None:
+    def load(self, artifact_path: str | Path | None = None) -> None:
+        """Loads the saved model's weights and what it was trained on, and logs which file it loaded.
+
+        Args:
+            artifact_path: the model file to load, e.g. one trained on another data selection.
+                An absolute path, or one relative to the component's dir (<...>/runs/<env>/<project>/<run>/models/<name>),
+                e.g. "data=<data_sha256>/model.safetensors". None loads the model saved under the current data selection.
+
+        Raises:
+            FileNotFoundError: no model is stored at the path, with its full path.
+        """
+        path = self._feed.resolve_artifact_path(
+            self, ArtifactType.model, artifact_path=artifact_path
+        )
         data, metadata = self._feed.load_artifact(
-            self, ArtifactType.model, include_metadata=True
+            self, ArtifactType.model, artifact_path=artifact_path, include_metadata=True
         )
         if data is None:
             raise FileNotFoundError(
-                f"no saved model found for '{self.name}'; call save() after training first"
+                f"no saved model found for '{self.name}' at {path}; call save() after training first"
             )
         if not isinstance(data, bytes):
             raise TypeError(
@@ -225,6 +240,19 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
             )
         self._decode(data)
         self._trained_on = metadata.trained_on if metadata else None
+        self._log_loaded("model", path, self._trained_on)
+
+    def _log_loaded(
+        self, artifact: str, path: Path, trained_on: TrainedOn | None
+    ) -> None:
+        """Logs which file was loaded and what it was trained on, so the user always sees which weights are in use."""
+        from pfund_kit.style import RichColor, TextStyle
+
+        self.logger.info(
+            f"'{self.name}' loaded {artifact} {path}\n"
+            + f"  trained on: {trained_on if trained_on is not None else 'unknown (not recorded)'}",
+            style=TextStyle.BOLD + RichColor.CYAN,
+        )
 
     @property
     def trained_on(self) -> TrainedOn | None:
@@ -248,7 +276,11 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         raise self._backtest_only_error("save_checkpoint()")
 
     def load_checkpoint(
-        self, step: int, *, weights_only: bool = True
+        self,
+        step: int | None = None,
+        *,
+        artifact_path: str | Path | None = None,
+        weights_only: bool = True,
     ) -> dict[str, Any]:
         """Reads back a training checkpoint, see BacktestModelMixin.load_checkpoint()."""
         raise self._backtest_only_error("load_checkpoint()")

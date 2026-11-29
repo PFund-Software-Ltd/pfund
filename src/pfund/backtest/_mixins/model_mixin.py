@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from pfund.components.models.model_base import BaseModel
 
 import datetime
+from pathlib import Path
 
 from pydantic import BaseModel as PydanticModel
 
@@ -31,6 +32,12 @@ class TrainedOn(PydanticModel):
     # [start, end) of each contiguous run of the rows, a cross-validation fold may have gaps
     intervals: list[tuple[datetime.datetime, datetime.datetime]]
 
+    def __str__(self) -> str:
+        # e.g. "train set (fold 2) on a 1d grid, [2026-07-01 00:00:00, 2026-07-05 00:00:00)"
+        fold = f" (fold {self.fold})" if self.fold is not None else ""
+        intervals = ", ".join(f"[{start}, {end})" for start, end in self.intervals)
+        return f"{self.part} set{fold} on a {self.split_resolution} grid, {intervals}"
+
 
 class BacktestModelMixin(BacktestMixin):
     """Backtest behavior specific to models, including training provenance and checkpoints.
@@ -50,9 +57,9 @@ class BacktestModelMixin(BacktestMixin):
                 ) from None
         super()._materialize()
 
-    def load(self) -> None:
-        """Loads saved weights and checks for overlap with the backtest data range."""
-        cast("BaseModel", super()).load()
+    def load(self, artifact_path: str | Path | None = None) -> None:
+        """Loads saved weights, see BaseModel.load(), and checks for overlap with the backtest data range."""
+        cast("BaseModel", super()).load(artifact_path)
         self._warn_in_sample()
 
     def _get_in_sample_intervals(
@@ -133,44 +140,84 @@ class BacktestModelMixin(BacktestMixin):
         )
 
     def load_checkpoint(
-        self, step: int, *, weights_only: bool = True
+        self,
+        step: int | None = None,
+        *,
+        artifact_path: str | Path | None = None,
+        weights_only: bool = True,
     ) -> dict[str, Any]:
-        """Read back the checkpoint written by save_checkpoint() at `step`. Returns the user's
+        """Read back the checkpoint written by save_checkpoint(). Returns the user's
         own dict (weights, optimizer, epoch, ...) so they can resume their loop.
 
         Args:
-            step: the step the checkpoint was saved at.
+            step: the step the checkpoint was saved at, under the current data selection.
+            artifact_path: the checkpoint file to load instead, e.g. one of another data selection, its step is
+                read from its step= dir. An absolute path, or one relative to the component's dir, see BaseModel.load(),
+                e.g. "data=<data_sha256>/checkpoints/step=10/checkpoint.pth".
             weights_only: load with a restricted unpickler that can't run code, see
                 PyTorchModel._decode_checkpoint(). Set False only for a trusted checkpoint
                 holding objects it rejects.
+
+        Raises:
+            FileNotFoundError: no checkpoint is stored at the step or path, with its full path.
         """
         if not hasattr(self, "_decode_checkpoint"):
             raise NotImplementedError(
                 "load_checkpoint is not implemented for this model"
             )
-        data, metadata = self._feed.load_artifact(
-            cast("BaseModel", self),
+        if artifact_path is not None:
+            # e.g. .../checkpoints/step=10/checkpoint.pth, the layout itself is validated when it's read
+            step_dir = Path(artifact_path).parent.name
+            path_step = step_dir.removeprefix("step=")
+            if path_step == step_dir or not path_step.isdigit():
+                raise ValueError(
+                    f"{artifact_path} is not a checkpoint file, expected .../step=<step>/<file name>"
+                )
+            if step is not None and step != int(path_step):
+                raise ValueError(
+                    f"step={step} doesn't match the checkpoint at {artifact_path}, pass only one of them"
+                )
+            step = int(path_step)
+        elif step is None:
+            raise ValueError("pass the checkpoint's step or its artifact_path")
+        model = cast("BaseModel", self)
+        path = self._feed.resolve_artifact_path(
+            model,
             ArtifactType.checkpoint,
             checkpoint_step=step,
+            artifact_path=artifact_path,
+        )
+        data, metadata = self._feed.load_artifact(
+            model,
+            ArtifactType.checkpoint,
+            checkpoint_step=step,
+            artifact_path=artifact_path,
             include_metadata=True,
         )
         if data is None:
             raise FileNotFoundError(
-                f"no checkpoint found for '{self.name}' at step {step}"
+                f"no checkpoint found for '{self.name}' at step {step}: {path}"
             )
         if not isinstance(data, bytes):
             raise TypeError(
                 f"checkpoint for '{self.name}' at step {step} returned "
                 + f"{type(data).__name__}, expected bytes"
             )
+        metadata = cast("ModelArtifactMetadata | None", metadata)
         # warn only, like BaseModel.load(): the user decides whether to resume from it
-        if reason := self._get_stale_reason(
-            cast("ModelArtifactMetadata | None", metadata)
-        ):
+        if reason := self._get_stale_reason(metadata):
             self.logger.warning(
                 f"'{self.name}' checkpoint at step {step} is stale: {reason}"
             )
-        return self._decode_checkpoint(data, weights_only=weights_only)
+        checkpoint = cast("Any", self)._decode_checkpoint(
+            data, weights_only=weights_only
+        )
+        model._log_loaded(
+            f"checkpoint (step {step})",
+            path,
+            metadata.trained_on if metadata else None,
+        )
+        return checkpoint
 
     def save_checkpoint(self, checkpoint: dict[str, Any], step: int) -> None:
         """Persist a training checkpoint the user built (weights, optimizer, epoch,

@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from pfeed.io.base_io import BaseIO
     from pfeed.io.blob_io import BlobIO
 
@@ -120,6 +122,32 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         )
         return handler._read_component_metadata()
 
+    def resolve_artifact_path(
+        self,
+        component: Component,
+        artifact_type: ArtifactType | str,
+        *,
+        project: str | None = None,
+        run: str | None = None,
+        checkpoint_step: int | None = None,
+        artifact_path: str | Path | None = None,
+    ) -> Path:
+        """The full path of a model or checkpoint file that load_artifact() reads, whether it's stored or not.
+
+        Args:
+            artifact_path: see load_artifact(), None for the component's own file.
+        """
+        artifact_type = ArtifactType(artifact_type.lower())
+        self._validate_inputs(component, artifact_type, checkpoint_step)
+        handler = self._create_data_handler(
+            component,
+            artifact_type,
+            project=project,
+            run=run,
+            checkpoint_step=checkpoint_step,
+        )
+        return handler.resolve_artifact_path(artifact_path)
+
     def save_artifact(
         self,
         component: Component,
@@ -169,6 +197,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         project: str | None = ...,
         run: str | None = ...,
         checkpoint_step: int | None = ...,
+        artifact_path: str | Path | None = ...,
         include_metadata: Literal[False] = ...,
     ) -> pl.LazyFrame | bytes | None: ...
 
@@ -181,6 +210,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         project: str | None = ...,
         run: str | None = ...,
         checkpoint_step: int | None = ...,
+        artifact_path: str | Path | None = ...,
         include_metadata: Literal[True],
     ) -> tuple[pl.LazyFrame | bytes | None, ArtifactMetadata | None]: ...
 
@@ -192,6 +222,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         project: str | None = None,
         run: str | None = None,
         checkpoint_step: int | None = None,
+        artifact_path: str | Path | None = None,
         include_metadata: bool = False,
     ) -> (
         pl.LazyFrame
@@ -205,7 +236,13 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         pfund's metadata.json of the component is read by load_metadata().
 
         Args:
+            artifact_path: the file of a model or checkpoint to read instead of the component's own,
+                e.g. one trained on another data selection. A relative path is under the component's dir,
+                e.g. "data=<data_sha256>/model.safetensors", see PFundComponentDataHandler.resolve_artifact_path().
             include_metadata: also return the artifact's own metadata, e.g. its source_sha256 stamp.
+
+        Raises:
+            FileNotFoundError: nothing is stored at artifact_path, with its full path.
 
         Returns:
             A LazyFrame for the data artifact, bytes for the others, None if it isn't stored.
@@ -221,7 +258,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
             run=run,
             checkpoint_step=checkpoint_step,
         )
-        data, metadata = handler.read()
+        data, metadata = handler.read(artifact_path=artifact_path)
         if (
             artifact_type == ArtifactType.data
             and data is not None

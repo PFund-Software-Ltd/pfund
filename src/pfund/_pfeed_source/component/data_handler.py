@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 import datetime
 import json
 from functools import cached_property
+from pathlib import Path
 
 import polars as pl
 from pfeed.base.data_handler import BaseDataMetadata
@@ -412,28 +413,126 @@ class PFundComponentDataHandler(
             "writing live trading data to the data artifact is not supported yet"
         )
 
+    def resolve_artifact_path(self, artifact_path: str | Path | None = None) -> Path:
+        """The full path of a bytes artifact's file: an absolute path as is, a relative one under the component's dir.
+
+        e.g. "data=<data_sha256>/model.safetensors" -> <lakehouse>/runs/BACKTEST/<project>/<run>/models/<name>/data=<data_sha256>/model.safetensors
+
+        Args:
+            artifact_path: the file, None for the component's own, of its current data selection.
+        """
+        runs_dir = Path(self._blob_io._base_path)
+        if artifact_path is None:
+            key = self._dataset_key
+            return runs_dir.joinpath(
+                *(key.namespace | key.name).values(),
+                *(
+                    f"{level}={value}"
+                    for level, value in zip(
+                        key.partition_columns, self._blob_partition(), strict=True
+                    )
+                ),
+                self._blob_file_name(),
+            )
+        path = Path(artifact_path).expanduser()
+        if path.is_absolute():
+            return path
+        # component_path starts with the runs dir, see PFundBaseDataModel.project_path
+        return runs_dir.parent / self._data_model.component_path / path
+
+    def _create_dataset_key_from_path(
+        self, path: Path
+    ) -> tuple[DatasetKey, Partition, str]:
+        """The key, partition and file name of the artifact file at `path`, which may be of another run or data selection.
+
+        The path's dirs are the values of the artifact's DatasetKey levels (see _create_dataset_key()),
+        so they're mapped onto the levels of the component's own key, e.g. another data={data_sha256} dir.
+        """
+        runs_dir = Path(self._blob_io._base_path)
+        key = self._dataset_key
+        expected = "/".join(
+            [
+                str(runs_dir),
+                *(f"<{level}>" for level in [*key.namespace, *key.name]),
+                *(f"{level}=<{level}>" for level in key.partition_columns),
+                "<file name>",
+            ]
+        )
+        if not path.is_relative_to(runs_dir):
+            raise ValueError(f"{path} is not a stored artifact, expected {expected}")
+        parts = path.relative_to(runs_dir).parts
+        num_namespace, num_name = len(key.namespace), len(key.name)
+        if len(parts) != num_namespace + num_name + len(key.partition_by) + 1:
+            raise ValueError(
+                f"{path} is not a {self._data_model.artifact_type} artifact, expected {expected}"
+            )
+        namespace = dict(zip(key.namespace, parts[:num_namespace], strict=True))
+        name = dict(
+            zip(key.name, parts[num_namespace : num_namespace + num_name], strict=True)
+        )
+        # the levels that aren't per run or data selection must be the component's own, e.g. checkpoints/
+        if name.get("artifact", key.name.get("artifact")) != key.name.get("artifact"):
+            raise ValueError(
+                f"{path} is not a {self._data_model.artifact_type} artifact, expected {expected}"
+            )
+        partition: list[str | int] = []
+        for level, part in zip(
+            key.partition_columns, parts[num_namespace + num_name : -1], strict=True
+        ):
+            value = part.removeprefix(f"{level}=")
+            if value == part:
+                raise ValueError(f"{path} has no {level}= dir, expected {expected}")
+            # the only blob partition level is a checkpoint's step, an int
+            partition.append(int(value) if value.isdigit() else value)
+        return (
+            DatasetKey(namespace=namespace, name=name, partition_by=key.partition_by),
+            tuple(partition),
+            parts[-1],
+        )
+
     def read(
         self,
+        *,
+        artifact_path: str | Path | None = None,
     ) -> tuple[pl.LazyFrame | bytes | None, dict[Partition, ArtifactMetadata]]:
         """Reads the component's artifact: a frame for data, bytes for the others (of its step, for a checkpoint).
 
         pfund's metadata.json of the component isn't included, see PFundComponentFeed.load_metadata().
 
+        Args:
+            artifact_path: the file of a bytes artifact to read, e.g. a model of another data selection,
+                see resolve_artifact_path(). None reads the component's own, of its current data selection.
+
         Returns (None, {}) if it isn't stored.
+
+        Raises:
+            FileNotFoundError: the file at artifact_path isn't stored, with its full path.
         """
         data: pl.LazyFrame | bytes | None
         if not self._should_use_blob_io():
+            if artifact_path is not None:
+                raise ValueError(
+                    "artifact_path is only for bytes artifacts, not the data artifact"
+                )
             data, metadata = self._read()
             if data is not None:
                 data = self._sort_data_artifact(data)
         else:
-            partition = self._blob_partition()
+            if artifact_path is None:
+                key = self._dataset_key
+                partition = self._blob_partition()
+                file_name = self._blob_file_name()
+            else:
+                path = self.resolve_artifact_path(artifact_path)
+                key, partition, file_name = self._create_dataset_key_from_path(path)
             blobs, blob_metadata = self._blob_io.read(
-                self._dataset_key,
+                key,
                 partitions=[partition],
-                file_name=self._blob_file_name(),
+                file_name=file_name,
             )
             if partition not in blobs:
+                if artifact_path is not None:
+                    raise FileNotFoundError(f"no stored artifact at {path}")
                 return None, {}
             data = blobs[partition]
             metadata = {partition: self._parse_metadata(blob_metadata[partition])}
