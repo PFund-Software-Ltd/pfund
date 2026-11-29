@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import DatasetArtifactMetadata
@@ -126,37 +126,11 @@ class ArtifactMixin:
             raise TypeError(f"{self} setup: {err}") from err
         return hashlib.sha256(payload.encode()).hexdigest()
 
-    @cached_property
-    def _data_inputs(self) -> list[dict[str, Any]]:
-        """The declared data and resolved configs, captured with the setup before materialization."""
-        component = cast("ComponentMixin", self)
-        inputs = []
-        for data, config in component.get_data_configs().items():
-            data_store = component.get_data_store(data.category)
-            inputs.append(
-                {
-                    **data.to_dict(),
-                    "as_features": data_store.data_as_features,
-                    "config": config.model_dump(mode="json"),
-                }
-            )
-        return inputs
-
-    def _data_fields(self) -> dict[str, Any]:
-        """The declared data and engine range used to compute the data hash."""
-        context = cast("ComponentMixin", self).context
-        return {
-            "datas": self._data_inputs,
-            "data_start": context.data_start,
-            "data_end": context.data_end,
-        }
-
     @property
     def _data_sha256(self) -> str:
         # dir-name key only (data=<hash>), unique per component; 64 bits leaves collisions negligible
-        return hashlib.sha256(stable_dumps(self._data_fields()).encode()).hexdigest()[
-            :16
-        ]
+        payload = stable_dumps(cast("ComponentMixin", self)._data_fields())
+        return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
     def get_artifact_stamp(self) -> dict[str, str]:
         """Return the component, source and data hashes, also callable through ActorProxy."""

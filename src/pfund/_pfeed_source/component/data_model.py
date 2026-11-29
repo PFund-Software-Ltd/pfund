@@ -128,7 +128,7 @@ class DatasetArtifact(PFundComponentDataModel):
     def data_sha256_path(self) -> Path:
         """The dir of the component's current data selection, e.g. .../strategies/SMACross/data=<data_sha256>.
 
-        One dir per data selection (data, data range, dataset splits, split in use, see ArtifactMixin._data_fields()),
+        One dir per data selection (data, data range, dataset splits, split in use, see ComponentMixin._data_fields()),
         so e.g. each cross-validation fold keeps its own trading df, model and checkpoints.
         """
         return self.component_path / f"data={self.component._data_sha256}"

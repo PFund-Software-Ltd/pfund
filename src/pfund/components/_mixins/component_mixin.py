@@ -16,7 +16,6 @@ if TYPE_CHECKING:
         ComponentName,
     )
 
-from pathlib import Path
 
 from pfund_blocks.enums import DataCategory
 from pfund_blocks.resolution import Resolution
@@ -108,53 +107,6 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             "run_mode": self.run_mode,
             "settings": self.settings.model_dump(),
         }
-
-    def _component_fields(self) -> dict[str, Any]:
-        """Declare how the component is used, hashed by _component_sha256.
-
-        Only what is declared on the component itself: anything on self.context (e.g. the data range,
-        the engine name) belongs to the run, which the run path already separates.
-        """
-        return {
-            "class_name": self.__class__.__name__,
-            "component_name": self.name,
-            "resolution": repr(self.resolution),
-            "component_type": self.component_type,
-            "df_form": self._df_form,
-            "signature": (self.__pfund_args__, self.__pfund_kwargs__),
-            "config": self.config,
-            "params": self.params,
-            "datas": self._data_inputs,
-            # the names the user declared via set_signal_cols(), [] when left to the default
-            "signal_cols": list(self._signal_cols),
-            # child stamps, not names: a change in a child (e.g. params loaded from a TOML file, or its code)
-            # must make the parent's artifacts stale too, otherwise a non-top component reuses its
-            # persisted df computed from the old child, see BacktestMixin._materialize()
-            "models": {
-                name: model.get_artifact_stamp()
-                for name, model in sorted(self.models.items())
-            },
-            "features": {
-                name: feature.get_artifact_stamp()
-                for name, feature in sorted(self.features.items())
-            },
-        }
-
-    @property
-    def _source_file_path(self) -> Path:
-        if self._source_file_path_provided is not None:
-            return self._source_file_path_provided
-
-        import inspect
-
-        source_file = inspect.getsourcefile(type(self))
-        if source_file is None:
-            raise ValueError(f"cannot locate source file for {type(self).__name__}")
-        return Path(source_file)
-
-    @ray_method
-    def _set_source_file_path(self, source_file_path: str) -> None:
-        self._source_file_path_provided = Path(source_file_path)
 
     def _add_product(
         self,
