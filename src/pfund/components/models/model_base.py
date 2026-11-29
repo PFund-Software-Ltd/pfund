@@ -247,7 +247,9 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         """Persists a training checkpoint, see BacktestModelMixin.save_checkpoint()."""
         raise self._backtest_only_error("save_checkpoint()")
 
-    def load_checkpoint(self, step: int) -> dict[str, Any]:
+    def load_checkpoint(
+        self, step: int, *, weights_only: bool = True
+    ) -> dict[str, Any]:
         """Reads back a training checkpoint, see BacktestModelMixin.load_checkpoint()."""
         raise self._backtest_only_error("load_checkpoint()")
 

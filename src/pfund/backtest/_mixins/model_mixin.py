@@ -132,9 +132,17 @@ class BacktestModelMixin(BacktestMixin):
             intervals=dataset_splits.intervals(part, fold),
         )
 
-    def load_checkpoint(self, step: int) -> dict[str, Any]:
+    def load_checkpoint(
+        self, step: int, *, weights_only: bool = True
+    ) -> dict[str, Any]:
         """Read back the checkpoint written by save_checkpoint() at `step`. Returns the user's
         own dict (weights, optimizer, epoch, ...) so they can resume their loop.
+
+        Args:
+            step: the step the checkpoint was saved at.
+            weights_only: load with a restricted unpickler that can't run code, see
+                PyTorchModel._decode_checkpoint(). Set False only for a trusted checkpoint
+                holding objects it rejects.
         """
         if not hasattr(self, "_decode_checkpoint"):
             raise NotImplementedError(
@@ -162,7 +170,7 @@ class BacktestModelMixin(BacktestMixin):
             self.logger.warning(
                 f"'{self.name}' checkpoint at step {step} is stale: {reason}"
             )
-        return self._decode_checkpoint(data)
+        return self._decode_checkpoint(data, weights_only=weights_only)
 
     def save_checkpoint(self, checkpoint: dict[str, Any], step: int) -> None:
         """Persist a training checkpoint the user built (weights, optimizer, epoch,

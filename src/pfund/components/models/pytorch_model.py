@@ -87,8 +87,14 @@ class PyTorchModel[UnderlyingModelT: nn.Module = nn.Module](
         torch.save(checkpoint, buffer)
         return buffer.getvalue()
 
-    def _decode_checkpoint(self, data: bytes) -> dict[str, Any]:
-        # weights_only=False: it's a user dict, not a bare state_dict, and pfund wrote it.
+    def _decode_checkpoint(
+        self, data: bytes, *, weights_only: bool = True
+    ) -> dict[str, Any]:
+        # weights_only=True (default): a restricted unpickler (tensors, primitives, dicts/lists/tuples), so
+        # loading a checkpoint can't run code. It covers state_dicts incl. the optimizer's, other types in the
+        # user's dict need torch.serialization.add_safe_globals(), or weights_only=False for a trusted file.
         # map_location="cpu": land every tensor (incl. optimizer state) on CPU so a
         # GPU-saved checkpoint reloads on any box; the caller re-homes with .to(device).
-        return torch.load(io.BytesIO(data), weights_only=False, map_location="cpu")
+        return torch.load(
+            io.BytesIO(data), weights_only=weights_only, map_location="cpu"
+        )
