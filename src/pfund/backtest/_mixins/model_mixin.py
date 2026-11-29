@@ -1,42 +1,58 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
     from pfund.components.models.model_base import BaseModel
 
 import datetime
+import hashlib
 from pathlib import Path
 
 from pydantic import BaseModel as PydanticModel
 
 from pfund.backtest._mixins.backtest_mixin import BacktestMixin
-from pfund.backtest.cv.dataset_splits import FoldNum
+from pfund.backtest.cv.dataset_splits import DatasetSplits, FoldNum
+from pfund.backtest.cv.recipe import SplitRecipe
 from pfund.enums import ArtifactType
 
 
 class TrainedOn(PydanticModel):
-    """The rows a model was trained on, stamped on its model and checkpoint artifacts.
+    """The rows a model was trained on, stamped on its model and checkpoint artifacts, enough to rebuild them.
 
     The engine's data range alone doesn't say it: a model trained on the train set of
     T1-T100 only saw e.g. T1-T70, see BacktestModelMixin._get_trained_on().
+    The data range and the split recipe rebuild the split, see build_dataset_splits(),
+    part and fold pick the rows in it, intervals is a snapshot of those rows.
     """
 
-    # the split part in use, e.g. "train", set by engine.use_split() or the default 100% train
-    part: str
+    # the data selection the rows came from, i.e. the model's data=<data_sha256> dir
+    data_sha256: str
+    # the engine's data range the split was cut over, data_end inclusive
+    data_start: datetime.date
+    data_end: datetime.date
+    # how the data range was split
+    split_recipe: SplitRecipe
+    # the split part in use, set by engine.use_split() or the default 100% train
+    part: Literal["train", "trainval"]
     # the cross-validation fold, None under holdout
     fold: FoldNum | None = None
-    # the grid the split was cut on, e.g. "1d"
-    split_resolution: str
-    # [start, end) of each contiguous run of the rows, a cross-validation fold may have gaps
+    # [start, end) of each contiguous run of the rows, a cross-validation fold may have gaps.
+    # derivable from the fields above, stored as what the split code produced when the model was trained
     intervals: list[tuple[datetime.datetime, datetime.datetime]]
+
+    def build_dataset_splits(self) -> DatasetSplits:
+        """Rebuilds the split the model was trained under, e.g. to find the val set of its fold."""
+        return DatasetSplits(
+            self.split_recipe, data_start=self.data_start, data_end=self.data_end
+        )
 
     def __str__(self) -> str:
         # e.g. "train set (fold 2) on a 1d grid, [2026-07-01 00:00:00, 2026-07-05 00:00:00)"
         fold = f" (fold {self.fold})" if self.fold is not None else ""
         intervals = ", ".join(f"[{start}, {end})" for start, end in self.intervals)
-        return f"{self.part} set{fold} on a {self.split_resolution} grid, {intervals}"
+        return f"{self.part} set{fold} on a {self.split_recipe.split_resolution} grid, {intervals}"
 
 
 class BacktestModelMixin(BacktestMixin):
@@ -50,68 +66,33 @@ class BacktestModelMixin(BacktestMixin):
         # Child models may need their weights to generate signals during build.
         if not self._is_backtestee:
             try:
-                self.load()
+                cast("BaseModel", self).load()
             except FileNotFoundError:
                 raise FileNotFoundError(
                     f"No trained model found for model '{self.name}'. "
                 ) from None
         super()._materialize()
 
-    def load(self, artifact_path: str | Path | None = None) -> None:
-        """Loads saved weights, see BaseModel.load(), and checks for overlap with the backtest data range."""
-        cast("BaseModel", super()).load(artifact_path)
-        self._warn_in_sample()
-
-    def _get_in_sample_intervals(
-        self,
-    ) -> list[tuple[datetime.datetime, datetime.datetime]] | None:
-        """The parts of this run's data range the loaded model was trained on, ``[start, end)``.
-
-        Its predictions there are in-sample, i.e. look better than they would on unseen data.
-        An empty list if they don't overlap, None if what the model was trained on is unknown.
-        """
-        trained_on = cast("BaseModel", self).trained_on
-        if trained_on is None:
-            return None
-        context = self.context
-        assert context.data_start is not None and context.data_end is not None
-        run_start = datetime.datetime.combine(context.data_start, datetime.time.min)
-        run_end = datetime.datetime.combine(
-            context.data_end + datetime.timedelta(days=1), datetime.time.min
-        )
-        overlaps = [
-            (max(start, run_start), min(end, run_end))
-            for start, end in trained_on.intervals
-        ]
-        return [(start, end) for start, end in overlaps if start < end]
-
-    def _warn_in_sample(self) -> None:
-        """Warns if the loaded model predicts on rows it was trained on, see _get_in_sample_intervals()."""
-        from pfund_kit.style import RichColor, TextStyle
-
-        in_sample = self._get_in_sample_intervals()
-        if in_sample == []:
-            return
-        if in_sample is None:
-            reason = "what it was trained on wasn't recorded, it may overlap this run's data range"
-        else:
-            ranges = ", ".join(
-                f"{start.isoformat()} -> {end.isoformat()}" for start, end in in_sample
-            )
-            reason = f"it was trained on {ranges} of this run's data range"
-        self.logger.warning(
-            f"'{self.name}' predictions are in-sample where it was trained: {reason}. "
-            + "Its results there look better than on unseen data, "
-            + "evaluate it out-of-sample, e.g. under engine.use_split('test')",
-            style=TextStyle.BOLD + RichColor.YELLOW,
-        )
-
     def save(self) -> None:
-        """Persists the trained model, stamped with what it was trained on, see _get_trained_on()."""
+        """Persists the trained model, stamped with what it was trained on, see _get_trained_on().
+
+        A loaded model trained again (incremental training) is stamped with the loaded model's trained_on
+        followed by the current split. Saved with its weights unchanged, e.g. under another data selection,
+        it keeps the loaded trained_on: it wasn't trained on the current split.
+        """
         model = cast("BaseModel", self)
-        # raises if what the model was trained on is unknown, before anything is written
-        self._trained_on = self._get_trained_on()
-        self._feed.save_artifact(model, ArtifactType.model, artifact=model._encode())
+        artifact = model._encode()
+        loaded = model._loaded
+        loaded_trained_on = list(loaded.trained_on) if loaded else []
+        is_untrained_since_load = (
+            loaded is not None and loaded.sha256 == hashlib.sha256(artifact).hexdigest()
+        )
+        if is_untrained_since_load:
+            self._trained_on = loaded_trained_on
+        else:
+            # raises if what the model was trained on is unknown, before anything is written
+            self._trained_on = [*loaded_trained_on, self._get_trained_on()]
+        self._feed.save_artifact(model, ArtifactType.model, artifact=artifact)
 
     def _get_trained_on(self) -> TrainedOn:
         """What the model was trained on (BaseModel.trained_on), from the split set by engine.use_split(),
@@ -132,10 +113,15 @@ class BacktestModelMixin(BacktestMixin):
                 f"'{self.name}' is saved under engine.use_split({part!r}), "
                 + f"a model must not be trained on the {part} set, use 'train' or 'trainval'"
             )
+        context = self.context
+        assert context.data_start is not None and context.data_end is not None
         return TrainedOn(
+            data_sha256=self._data_sha256,
+            data_start=context.data_start,
+            data_end=context.data_end,
+            split_recipe=dataset_splits.recipe,
             part=part,
             fold=fold,
-            split_resolution=repr(dataset_splits.split_resolution),
             intervals=dataset_splits.intervals(part, fold),
         )
 
@@ -181,12 +167,6 @@ class BacktestModelMixin(BacktestMixin):
         elif step is None:
             raise ValueError("pass the checkpoint's step or its artifact_path")
         model = cast("BaseModel", self)
-        path = self._feed.resolve_artifact_path(
-            model,
-            ArtifactType.checkpoint,
-            checkpoint_step=step,
-            artifact_path=artifact_path,
-        )
         data, metadata = self._feed.load_artifact(
             model,
             ArtifactType.checkpoint,
@@ -194,10 +174,6 @@ class BacktestModelMixin(BacktestMixin):
             artifact_path=artifact_path,
             include_metadata=True,
         )
-        if data is None:
-            raise FileNotFoundError(
-                f"no checkpoint found for '{self.name}' at step {step}: {path}"
-            )
         if not isinstance(data, bytes):
             raise TypeError(
                 f"checkpoint for '{self.name}' at step {step} returned "
@@ -209,15 +185,7 @@ class BacktestModelMixin(BacktestMixin):
             self.logger.warning(
                 f"'{self.name}' checkpoint at step {step} is stale: {reason}"
             )
-        checkpoint = cast("Any", self)._decode_checkpoint(
-            data, weights_only=weights_only
-        )
-        model._log_loaded(
-            f"checkpoint (step {step})",
-            path,
-            metadata.trained_on if metadata else None,
-        )
-        return checkpoint
+        return cast("Any", self)._decode_checkpoint(data, weights_only=weights_only)
 
     def save_checkpoint(self, checkpoint: dict[str, Any], step: int) -> None:
         """Persist a training checkpoint the user built (weights, optimizer, epoch,
@@ -229,9 +197,12 @@ class BacktestModelMixin(BacktestMixin):
             raise NotImplementedError(
                 "save_checkpoint is not implemented for this model"
             )
-        self._trained_on = self._get_trained_on()
+        model = cast("BaseModel", self)
+        # a checkpoint is saved while training on the current split, after what a loaded model was trained on
+        loaded_trained_on = model._loaded.trained_on if model._loaded else ()
+        self._trained_on = [*loaded_trained_on, self._get_trained_on()]
         self._feed.save_artifact(
-            cast("BaseModel", self),
+            model,
             ArtifactType.checkpoint,
             checkpoint_step=step,
             # _encode_checkpoint is optional, defined only by models that support checkpoints (e.g. PyTorchModel)

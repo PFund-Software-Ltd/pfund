@@ -1,31 +1,17 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
     from numpy.typing import NDArray
 
-    class DatasetSplitsDict(TypedDict, total=False):
-        train: float
-        val: float
-        dev: float
-        test: float
-        # cross-validation folds over everything before the test tail,
-        # only combined with `test`, e.g. {"test": 0.1, "folds": WalkForward()}
-        folds: CrossValidator
+    from pfund.backtest.cv.cross_validation import CrossValidator
+    from pfund.backtest.cv.recipe import SplitRecipe
 
-    # the user-facing way to say how to split the dataset:
-    # - int: 3 digits read as train/val/test weights, e.g. 721 is 70/20/10.
-    # - dict: at least 2 of train/val/test (dev aliases val), a missing third
-    #   ratio takes the remainder. Or test + folds: a sealed test tail, then
-    #   cross-validation folds over the rest (trainval).
-    # - Holdout / CrossValidator: a recipe, passed through as is.
-    type DatasetSplitsInput = int | DatasetSplitsDict | Holdout | CrossValidator
     type SplitPart = Literal["train", "val", "trainval", "test"]
 
 import datetime
-import math
 from dataclasses import dataclass
 
 import narwhals as nw
@@ -33,7 +19,6 @@ import numpy as np
 from pfund_blocks.resolution import Resolution
 from pfund_kit.style import TextStyle, cprint
 
-from pfund.backtest.cv.cross_validation import CrossValidator
 from pfund.backtest.cv.holdout import Holdout, _round_half_up
 
 type FoldNum = int
@@ -48,9 +33,9 @@ class Fold:
 
 
 class DatasetSplits:
-    """``DatasetSplitsInput`` resolved once on the engine's data range.
+    """A ``SplitRecipe`` applied once to the engine's data range.
 
-    The data range is laid out as a grid at ``split_resolution``, one sample per
+    The data range is laid out as a grid at the recipe's ``split_resolution``, one sample per
     grid bar. A sealed ``test`` tail is carved first, then ``folds`` are cut over
     everything before it (``trainval``): a holdout is a single fold, a
     cross-validator yields its own folds. Every part is a set of grid positions,
@@ -63,31 +48,32 @@ class DatasetSplits:
 
     def __init__(
         self,
-        dataset_splits: DatasetSplitsInput,
+        recipe: SplitRecipe,
         *,
         data_start: datetime.date,
         data_end: datetime.date,
-        split_resolution: str | Resolution,
     ):
         """
         Args:
-            dataset_splits: the user's input, see ``DatasetSplitsInput``.
+            recipe: how to split, see ``SplitRecipe.from_input()`` for the user's input.
             data_start: first date of the engine's data range.
             data_end: last date of the engine's data range, inclusive.
-            split_resolution: bar size of the grid the splits are cut on.
         """
-        self.split_resolution = Resolution(split_resolution)
+        self.recipe = recipe
+        self.split_resolution = Resolution(recipe.split_resolution)
         self.grid: NDArray[np.datetime64] = _make_grid(
             data_start, data_end, self.split_resolution
         )
         self.grid_end = np.datetime64(data_end + datetime.timedelta(days=1), "us")
-        test_ratio, recipe = _parse(dataset_splits)
-        self.is_holdout = isinstance(recipe, Holdout)
         num_times = len(self.grid)
-        if isinstance(recipe, Holdout):
-            self.test, self.folds = _cut_holdout(recipe, num_times)
+        if isinstance(recipe.method, Holdout):
+            self.test, self.folds = _cut_holdout(recipe.method, num_times)
         else:
-            self.test, self.folds = _cut_folds(recipe, test_ratio, self.grid)
+            self.test, self.folds = _cut_folds(recipe.method, recipe.test, self.grid)
+
+    @property
+    def is_holdout(self) -> bool:
+        return self.recipe.is_holdout
 
     @property
     def num_folds(self) -> int:
@@ -101,7 +87,9 @@ class DatasetSplits:
         """
         return self.is_holdout and self.test.size == 0 and self.folds[0].val.size == 0
 
-    def positions(self, part: SplitPart, fold: FoldNum | None = None) -> NDArray[np.int64]:
+    def positions(
+        self, part: SplitPart, fold: FoldNum | None = None
+    ) -> NDArray[np.int64]:
         """Grid positions of one split part.
 
         Args:
@@ -141,7 +129,10 @@ class DatasetSplits:
             "is_holdout": self.is_holdout,
             "test": self.intervals("test"),
             "folds": [
-                {"train": self.intervals("train", fold), "val": self.intervals("val", fold)}
+                {
+                    "train": self.intervals("train", fold),
+                    "val": self.intervals("val", fold),
+                }
                 for fold in range(self.num_folds)
             ],
         }
@@ -186,105 +177,6 @@ class DatasetSplits:
         in_part = np.zeros(len(self.grid), dtype=bool)
         in_part[positions] = True
         return np.flatnonzero(in_part[row_bars]).astype(np.int64)
-
-
-def _parse(
-    dataset_splits: DatasetSplitsInput,
-) -> tuple[float, Holdout | CrossValidator]:
-    """The test ratio and the folds recipe; a holdout carries its own test ratio."""
-    if isinstance(dataset_splits, Holdout):
-        return dataset_splits.test, dataset_splits
-    if isinstance(dataset_splits, CrossValidator):
-        return 0.0, dataset_splits
-    if isinstance(dataset_splits, bool):
-        raise TypeError("`dataset_splits` must not be a bool")
-    if isinstance(dataset_splits, int):
-        holdout = _parse_int(dataset_splits)
-        return holdout.test, holdout
-    if isinstance(dataset_splits, dict):
-        return _parse_dict(dataset_splits)
-    raise TypeError(
-        "`dataset_splits` must be an int, a dict, Holdout, or an "
-        + f"sklearn-compatible cross-validator, got {type(dataset_splits)}"
-    )
-
-
-def _parse_int(dataset_splits: int) -> Holdout:
-    if not 100 <= dataset_splits <= 999:
-        raise ValueError(
-            "`dataset_splits` int must be 3 digits, e.g. "
-            + f'"721" means 70% train, 20% val, 10% test, but got {dataset_splits}'
-        )
-    digits = [int(digit) for digit in str(dataset_splits)]
-    total = sum(digits)
-    return Holdout(
-        train=digits[0] / total,
-        val=digits[1] / total,
-        test=digits[2] / total,
-    )
-
-
-def _parse_dict(
-    splits: DatasetSplitsDict,
-) -> tuple[float, Holdout | CrossValidator]:
-    """Either test + folds, or holdout ratios (validated by ``Holdout``)."""
-    if "folds" in splits:
-        unknown_keys = set(splits) - {"test", "folds"}
-        if unknown_keys:
-            raise ValueError(
-                "`dataset_splits` dict with 'folds' only takes 'test', "
-                + f"got {sorted(unknown_keys)}"
-            )
-        test = splits.get("test", 0.0)
-        if isinstance(test, bool) or not isinstance(test, (int, float)):
-            raise TypeError(f"test ratio must be a number, got {type(test)}")
-        if not 0 <= test < 1:
-            raise ValueError(f"test ratio must be in [0, 1), got {test}")
-        folds = splits["folds"]
-        if not isinstance(folds, CrossValidator):
-            raise TypeError(
-                "'folds' must be an sklearn-compatible cross-validator, "
-                + f"got {type(folds)}"
-            )
-        return float(test), folds
-
-    unknown_keys = set(splits) - {"train", "val", "dev", "test"}
-    if unknown_keys:
-        raise ValueError(
-            "`dataset_splits` dict contains unsupported key(s): "
-            + f"{sorted(unknown_keys)}"
-        )
-    if "val" in splits and "dev" in splits:
-        raise ValueError(
-            "`dataset_splits` dict cannot provide both 'val' and its alias 'dev'"
-        )
-
-    all_ratios = {
-        "train": splits.get("train"),
-        "val": splits.get("val", splits.get("dev")),
-        "test": splits.get("test"),
-    }
-    provided = {name: ratio for name, ratio in all_ratios.items() if ratio is not None}
-    if len(provided) < 2:
-        raise ValueError(
-            "`dataset_splits` dict must provide at least 2 of "
-            + f"'train'/'val'/'test', but got {sorted(provided)}"
-        )
-
-    if len(provided) == 2:
-        missing = next(name for name in all_ratios if name not in provided)
-        try:
-            remainder = 1.0 - sum(provided.values())
-        except TypeError:
-            remainder = 0.0  # a non-number ratio, which Holdout reports below
-        if remainder < 0.0 and not math.isclose(remainder, 0.0, abs_tol=1e-12):
-            raise ValueError(
-                "`dataset_splits` ratios sum to more than 1.0, cannot derive "
-                + f"'{missing}' from {provided}"
-            )
-        provided[missing] = max(0.0, remainder)
-    holdout = Holdout(**provided)
-    return holdout.test, holdout
 
 
 def _make_grid(

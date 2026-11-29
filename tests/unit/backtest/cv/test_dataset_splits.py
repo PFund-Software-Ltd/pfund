@@ -9,13 +9,13 @@ import polars as pl
 import pytest
 
 from pfund.backtest.cv.cross_validation import WalkForward
-from pfund.backtest.cv.dataset_splits import DatasetSplits, _parse
+from pfund.backtest.cv.dataset_splits import DatasetSplits
 from pfund.backtest.cv.holdout import Holdout
+from pfund.backtest.cv.recipe import SplitRecipe
 
 
 def to_recipe(dataset_splits: Any) -> Any:
-    _test_ratio, recipe = _parse(dataset_splits)
-    return recipe
+    return SplitRecipe.from_input(dataset_splits, split_resolution="1d").method
 
 
 def _ratios(holdout: Any) -> tuple[float, float, float]:
@@ -142,10 +142,9 @@ class TestRowIndices:
     @pytest.fixture
     def splits(self) -> DatasetSplits:
         return DatasetSplits(
-            721,
+            SplitRecipe.from_input(721, split_resolution="1d"),
             data_start=datetime.date(2025, 1, 1),
             data_end=datetime.date(2025, 1, 10),
-            split_resolution="1d",
         )
 
     @staticmethod
@@ -174,10 +173,9 @@ class TestIntervals:
     def splits(self) -> DatasetSplits:
         # 10 daily bars, 1/1-1/10
         return DatasetSplits(
-            721,
+            SplitRecipe.from_input(721, split_resolution="1d"),
             data_start=datetime.date(2024, 1, 1),
             data_end=datetime.date(2024, 1, 10),
-            split_resolution="1d",
         )
 
     @staticmethod

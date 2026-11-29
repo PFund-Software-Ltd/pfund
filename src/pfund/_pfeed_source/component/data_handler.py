@@ -34,6 +34,12 @@ from pfund.backtest._mixins.model_mixin import TrainedOn
 from pfund.enums import ArtifactType
 
 
+def _get_pfund_version() -> str:
+    from importlib.metadata import version
+
+    return version("pfund")
+
+
 class ArtifactMetadata(BaseDataMetadata):
     """pfeed's per-partition metadata of a component artifact, i.e. the IO's commit marker.
 
@@ -44,6 +50,8 @@ class ArtifactMetadata(BaseDataMetadata):
     """
 
     created_at: datetime.datetime = Field(default_factory=get_utc_now, frozen=True)
+    # the pfund version that wrote the artifact, e.g. to tell whether a rebuilt split may differ from a stamped one
+    pfund_version: str = Field(default_factory=_get_pfund_version, frozen=True)
 
     @classmethod
     def from_component(cls, component: Component) -> Self:
@@ -107,9 +115,8 @@ class DataArtifactMetadata(DatasetArtifactMetadata):
 class ModelArtifactMetadata(DatasetArtifactMetadata):
     """The stamp of a trained model and of its checkpoints."""
 
-    # the rows the model was trained on, see TrainedOn.
-    # None for a model written before it was stamped
-    trained_on: TrainedOn | None = None
+    # the rows the model was trained on, oldest first, see BaseModel.trained_on
+    trained_on: list[TrainedOn] = Field(default_factory=list)
 
     @classmethod
     def from_component(cls, component: Component) -> Self:
@@ -503,10 +510,10 @@ class PFundComponentDataHandler(
             artifact_path: the file of a bytes artifact to read, e.g. a model of another data selection,
                 see resolve_artifact_path(). None reads the component's own, of its current data selection.
 
-        Returns (None, {}) if it isn't stored.
+        Returns (None, {}) if the data artifact isn't stored.
 
         Raises:
-            FileNotFoundError: the file at artifact_path isn't stored, with its full path.
+            FileNotFoundError: a bytes artifact isn't stored, with its full path.
         """
         data: pl.LazyFrame | bytes | None
         if not self._should_use_blob_io():
@@ -518,12 +525,12 @@ class PFundComponentDataHandler(
             if data is not None:
                 data = self._sort_data_artifact(data)
         else:
+            path = self.resolve_artifact_path(artifact_path)
             if artifact_path is None:
                 key = self._dataset_key
                 partition = self._blob_partition()
                 file_name = self._blob_file_name()
             else:
-                path = self.resolve_artifact_path(artifact_path)
                 key, partition, file_name = self._create_dataset_key_from_path(path)
             blobs, blob_metadata = self._blob_io.read(
                 key,
@@ -531,9 +538,9 @@ class PFundComponentDataHandler(
                 file_name=file_name,
             )
             if partition not in blobs:
-                if artifact_path is not None:
-                    raise FileNotFoundError(f"no stored artifact at {path}")
-                return None, {}
+                raise FileNotFoundError(
+                    f"no stored {self._data_model.artifact_type} artifact at {path}"
+                )
             data = blobs[partition]
             metadata = {partition: self._parse_metadata(blob_metadata[partition])}
         return data, metadata

@@ -1168,64 +1168,19 @@ class TestTrainedOn:
 
 
 def _trained_on(*intervals: tuple[datetime.datetime, datetime.datetime]) -> Any:
-    return TrainedOn(part="train", split_resolution="1d", intervals=list(intervals))
+    from pfund.backtest.cv.recipe import SplitRecipe
+
+    return TrainedOn(
+        data_sha256="0" * 16,
+        data_start=datetime.date(2024, 1, 1),
+        data_end=datetime.date(2024, 1, 10),
+        split_recipe=SplitRecipe.from_input(100, split_resolution="1d"),
+        part="train",
+        intervals=list(intervals),
+    )
 
 
 JAN = [datetime.datetime(2024, 1, day) for day in range(1, 12)]  # JAN[0] = 2024-01-01
-
-
-class TestInSample:
-    def test_training_rows_inside_the_run(self, split_model: Any):
-        split_model._trained_on = _trained_on((JAN[0], JAN[7]))
-
-        assert split_model._get_in_sample_intervals() == [(JAN[0], JAN[7])]
-
-    def test_clipped_to_the_run(self, split_model: Any):
-        split_model._trained_on = _trained_on(
-            (datetime.datetime(2023, 12, 1), JAN[3]),
-            (JAN[8], datetime.datetime(2024, 2, 1)),
-        )
-
-        assert split_model._get_in_sample_intervals() == [
-            (JAN[0], JAN[3]),
-            (JAN[8], JAN[10]),
-        ]
-
-    def test_no_overlap(self, split_model: Any):
-        split_model._trained_on = _trained_on(
-            (datetime.datetime(2023, 1, 1), datetime.datetime(2024, 1, 1))
-        )
-
-        assert split_model._get_in_sample_intervals() == []
-
-    def test_unknown_training_rows(self, split_model: Any):
-        assert split_model._get_in_sample_intervals() is None
-
-    def test_warns_on_overlap(self, split_model: Any, mocker: MockerFixture):
-        warning = mocker.patch.object(split_model.logger, "warning")
-        split_model._trained_on = _trained_on((JAN[0], JAN[7]))
-
-        split_model._warn_in_sample()
-
-        assert "in-sample" in warning.call_args.args[0]
-        assert "2024-01-01T00:00:00 -> 2024-01-08T00:00:00" in warning.call_args.args[0]
-
-    def test_warns_when_unknown(self, split_model: Any, mocker: MockerFixture):
-        warning = mocker.patch.object(split_model.logger, "warning")
-
-        split_model._warn_in_sample()
-
-        assert "wasn't recorded" in warning.call_args.args[0]
-
-    def test_no_warning_without_overlap(self, split_model: Any, mocker: MockerFixture):
-        warning = mocker.patch.object(split_model.logger, "warning")
-        split_model._trained_on = _trained_on(
-            (datetime.datetime(2023, 1, 1), datetime.datetime(2024, 1, 1))
-        )
-
-        split_model._warn_in_sample()
-
-        warning.assert_not_called()
 
 
 class TestTrainedOnProperty:
@@ -1239,7 +1194,9 @@ class TestTrainedOnProperty:
             split_model.save()
 
         save_artifact.assert_called_once()
-        assert split_model.trained_on.intervals == [(JAN[0], JAN[7])]
+        assert [entry.intervals for entry in split_model.trained_on] == [
+            [(JAN[0], JAN[7])]
+        ]
 
     def test_load_reads_it_from_the_stamp(
         self, split_model: Any, mocker: MockerFixture
@@ -1251,7 +1208,7 @@ class TestTrainedOnProperty:
         metadata = ModelArtifactMetadata(
             component_sha256=split_model._component_sha256,
             source_sha256=split_model._source_sha256,
-            trained_on=_trained_on((JAN[0], JAN[7])),
+            trained_on=[_trained_on((JAN[0], JAN[7]))],
         )
         mocker.patch.object(
             split_model._feed, "load_artifact", return_value=(b"model", metadata)
@@ -1260,7 +1217,9 @@ class TestTrainedOnProperty:
 
         split_model.load()
 
-        assert split_model.trained_on.intervals == [(JAN[0], JAN[7])]
+        assert [entry.intervals for entry in split_model.trained_on] == [
+            [(JAN[0], JAN[7])]
+        ]
 
 
 class TestSaveIsBacktestOnly:

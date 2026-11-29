@@ -16,10 +16,11 @@ cut over everything before it (``trainval``)::
     cv fold 1:| train            | val |                           |  test      |
     cv fold 2:| train                  | val |                     |  test      |
 
-- recipe: HOW to split, bound to no data. ``CrossValidator`` is the sklearn
-  splitter interface, so any sklearn-compatible splitter (``KFold``,
-  ``TimeSeriesSplit``, future purged K-Fold, ...) is accepted.
-- ``DatasetSplits``: every part is a set of grid positions, so a fold may leave gaps
+- ``SplitRecipe``: HOW to split, bound to no data, pfund's interpretation of the user's
+  ``DatasetSplitsInput``: the method (``Holdout`` or a ``CrossValidator``), the test ratio
+  and ``split_resolution``. ``CrossValidator`` is the sklearn splitter interface, so any
+  sklearn-compatible splitter (``KFold``, ``TimeSeriesSplit``, future purged K-Fold, ...) is accepted.
+- ``DatasetSplits``: a recipe applied to the engine's data range, every part is a set of grid positions, so a fold may leave gaps
   (e.g. purging) or have train on both sides of val (``KFold``).
 - component: maps its own rows onto the grid by ``date``, so every component
   shares the same boundaries; ``split_resolution`` must not be finer than its
@@ -32,11 +33,13 @@ from pfund.backtest.cv.dataset_splits import (
     Fold,
 )
 from pfund.backtest.cv.holdout import Holdout
+from pfund.backtest.cv.recipe import SplitRecipe
 
 __all__ = [
     "CrossValidator",
     "DatasetSplits",
     "Fold",
     "Holdout",
+    "SplitRecipe",
     "WalkForward",
 ]

@@ -68,6 +68,7 @@ def list_models(
 ):
     """Show the stored models and checkpoints as a tree, with what each was trained on."""
     from rich.console import Console
+    from rich.markup import escape
     from rich.text import Text
     from rich.tree import Tree
 
@@ -132,7 +133,8 @@ def list_models(
                             if not models and not checkpoints:
                                 continue
                             checkpoints.sort(key=lambda checkpoint: checkpoint[0])
-                            # one data selection, so its model and checkpoints are trained on the same rows
+                            # one data selection, so its model and checkpoints are trained on the same split,
+                            # after the same loaded history in the usual flow; the model's is shown first
                             stamps = [
                                 *models.values(),
                                 *(stamp for *_, stamp in checkpoints),
@@ -143,7 +145,7 @@ def list_models(
                                     for stamp in stamps
                                     if stamp.trained_on
                                 ),
-                                None,
+                                [],
                             )
                             if engine_tree is None:
                                 engine_tree = root.add(
@@ -157,8 +159,17 @@ def list_models(
                                 model_tree = run_tree.add(
                                     f"[bold cyan]{model_dir.name}[/bold cyan]"
                                 )
+                            # one line per training, oldest first, see BaseModel.trained_on
+                            trained_on_lines = (
+                                "".join(
+                                    f"\n[green]{escape(str(entry))}[/green]"
+                                    for entry in trained_on
+                                )
+                                if trained_on
+                                else "  [green]trained on: unknown[/green]"
+                            )
                             data_tree = model_tree.add(
-                                f"{data_dir.name}  [green]{trained_on or 'trained on: unknown'}[/green]"
+                                f"{data_dir.name}{trained_on_lines}"
                             )
                             for file_name, stamp in models.items():
                                 data_tree.add(
@@ -191,6 +202,7 @@ def show_model(artifact_path: Path):
     ARTIFACT_PATH is the file's path, e.g. one printed by `pfund model list`.
     """
     from rich.console import Console
+    from rich.markup import escape
     from rich.pretty import Pretty
     from rich.table import Table
 
@@ -214,10 +226,12 @@ def show_model(artifact_path: Path):
     table.add_row("file", str(path))
     table.add_row("size", f"{path.stat().st_size:,} bytes")
     table.add_row("created at", _format_time(metadata))
-    table.add_row("trained on", str(metadata.trained_on or "unknown (not recorded)"))
-    if metadata.trained_on is not None and len(metadata.trained_on.intervals) > 1:
-        for start, end in metadata.trained_on.intervals:
-            table.add_row("", f"[{start}, {end})")
+    table.add_row("pfund version", metadata.pfund_version)
+    # one row per training, oldest first, see BaseModel.trained_on
+    if not metadata.trained_on:
+        table.add_row("trained on", "unknown (not recorded)")
+    for i, entry in enumerate(metadata.trained_on):
+        table.add_row("trained on" if i == 0 else "", escape(str(entry)))
     table.add_row("component sha256", str(metadata.component_sha256))
     table.add_row("source sha256", str(metadata.source_sha256))
     console.print(table)

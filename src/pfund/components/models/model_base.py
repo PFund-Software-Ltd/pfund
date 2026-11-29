@@ -19,8 +19,10 @@ if TYPE_CHECKING:
 
     type UnderlyingModel = nn.Module | BaseEstimator | linen.Module | eqx.Module
 
+import hashlib
 import sys
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -52,6 +54,16 @@ def _get_caller_source_file_path() -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class LoadedModel:
+    """The model artifact load() read, what save() continues from, see BacktestModelMixin.save()."""
+
+    # sha256 of the weights read, so save() can tell whether they were trained since
+    sha256: str
+    # what the loaded model was trained on, oldest first, the history a save() continues
+    trained_on: tuple[TrainedOn, ...]
+
+
 class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     ComponentMixin, ABC, metaclass=MetaModel
 ):
@@ -73,8 +85,10 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     def __init__(self, model: UnderlyingModelT, *args: Any, **kwargs: Any):
         self.__mixin_post_init__(ComponentType.model, model, *args, **kwargs)
         self.model: UnderlyingModelT = model
-        # what the saved model was trained on, set by load() and save(), see trained_on
-        self._trained_on: TrainedOn | None = None
+        # what the saved model was trained on, oldest first, set by load() and save(), see trained_on
+        self._trained_on: list[TrainedOn] = []
+        # the model artifact load() read, None if nothing was loaded
+        self._loaded: LoadedModel | None = None
         # Built-in adapters otherwise resolve their source artifact to this
         # pfund file. Capture the user's construction site here so both
         # PyTorchModel(model) and automatic wrapping retain user provenance.
@@ -207,7 +221,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     def _decode(self, data: bytes) -> None: ...
 
     def load(self, artifact_path: str | Path | None = None) -> None:
-        """Loads the saved model's weights and what it was trained on, and logs which file it loaded.
+        """Loads the saved model's weights and what it was trained on, the loaded file is logged by load_artifact().
 
         Args:
             artifact_path: the model file to load, e.g. one trained on another data selection.
@@ -217,16 +231,9 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         Raises:
             FileNotFoundError: no model is stored at the path, with its full path.
         """
-        path = self._feed.resolve_artifact_path(
-            self, ArtifactType.model, artifact_path=artifact_path
-        )
         data, metadata = self._feed.load_artifact(
             self, ArtifactType.model, artifact_path=artifact_path, include_metadata=True
         )
-        if data is None:
-            raise FileNotFoundError(
-                f"no saved model found for '{self.name}' at {path}; call save() after training first"
-            )
         if not isinstance(data, bytes):
             raise TypeError(
                 f"saved model for '{self.name}' returned {type(data).__name__}, expected bytes"
@@ -239,28 +246,20 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 + "retrain and save() it if the change affects the model"
             )
         self._decode(data)
-        self._trained_on = metadata.trained_on if metadata else None
-        self._log_loaded("model", path, self._trained_on)
-
-    def _log_loaded(
-        self, artifact: str, path: Path, trained_on: TrainedOn | None
-    ) -> None:
-        """Logs which file was loaded and what it was trained on, so the user always sees which weights are in use."""
-        from pfund_kit.style import RichColor, TextStyle
-
-        self.logger.info(
-            f"'{self.name}' loaded {artifact} {path}\n"
-            + f"  trained on: {trained_on if trained_on is not None else 'unknown (not recorded)'}",
-            style=TextStyle.BOLD + RichColor.CYAN,
+        self._loaded = LoadedModel(
+            sha256=hashlib.sha256(data).hexdigest(),
+            trained_on=tuple(metadata.trained_on) if metadata else (),
         )
+        self._trained_on = list(self._loaded.trained_on)
 
     @property
-    def trained_on(self) -> TrainedOn | None:
-        """What the saved model was trained on, e.g. its split part and time intervals.
+    def trained_on(self) -> list[TrainedOn]:
+        """What the saved model was trained on, oldest first, one entry per training on a split, e.g. its split part and time intervals.
 
+        More than one entry if a loaded model was trained again (incremental training), see BacktestModelMixin.save().
         Read from the model artifact's stamp by load(), set before each save in backtesting,
         see BacktestModelMixin._get_trained_on(), and stamped on the model and checkpoint artifacts.
-        None if the model hasn't been loaded or saved, or its training rows weren't recorded.
+        Empty if the model hasn't been loaded or saved.
         """
         return self._trained_on
 

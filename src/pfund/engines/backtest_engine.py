@@ -8,13 +8,9 @@ if TYPE_CHECKING:
     from pfund_blocks.resolution import Resolution
 
     from pfund.backtest._mixins.backtest_mixin import BacktestMixin
-    from pfund.backtest.cv.dataset_splits import (
-        DatasetSplits,
-        DatasetSplitsInput,
-        FoldNum,
-        SplitPart,
-    )
+    from pfund.backtest.cv.dataset_splits import DatasetSplits, FoldNum, SplitPart
     from pfund.backtest.cv.indexing import SplittableData
+    from pfund.backtest.cv.recipe import DatasetSplitsInput
     from pfund.components.features.feature_base import BaseFeature
     from pfund.components.models.model_base import BaseModel, UnderlyingModel
     from pfund.components.strategies.strategy_base import BaseStrategy
@@ -95,7 +91,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             dataset_splits=dataset_splits,
         )
         if self.dataset_splits.is_training_set_only():
-            self.context.set_active_split(('train', None))
+            self.context.set_active_split(("train", None))
 
     @property
     def backtest_mode(self) -> BacktestMode:
@@ -165,7 +161,9 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
 
         strategy = BacktestStrategyMixin._adopt(strategy)
         cast("BacktestStrategyMixin", strategy)._set_chunking(num_chunks, num_cpus)
-        strategy = super().add_strategy(strategy=strategy, resolution=resolution, name=name)
+        strategy = super().add_strategy(
+            strategy=strategy, resolution=resolution, name=name
+        )
         cast("BacktestMixin", strategy).set_as_backtestee()
         return strategy
 
@@ -333,7 +331,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         """
         cast("BacktestMixin", self._backtestee)._clear_split()
         if self.dataset_splits.is_training_set_only():
-            self.context.set_active_split(('train', None))
+            self.context.set_active_split(("train", None))
         else:
             self.context.set_active_split(None)
 
@@ -381,7 +379,9 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
 
             if is_event_driven:
                 backtestee = self._backtestee
-                market_data_df = backtestee.get_df(kind="data", data_category=DataCategory.MARKET_DATA)
+                market_data_df = backtestee.get_df(
+                    kind="data", data_category=DataCategory.MARKET_DATA
+                )
 
                 # OPTIMIZE: critical loop
                 for row in track(

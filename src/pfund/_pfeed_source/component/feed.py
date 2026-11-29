@@ -122,32 +122,6 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         )
         return handler._read_component_metadata()
 
-    def resolve_artifact_path(
-        self,
-        component: Component,
-        artifact_type: ArtifactType | str,
-        *,
-        project: str | None = None,
-        run: str | None = None,
-        checkpoint_step: int | None = None,
-        artifact_path: str | Path | None = None,
-    ) -> Path:
-        """The full path of a model or checkpoint file that load_artifact() reads, whether it's stored or not.
-
-        Args:
-            artifact_path: see load_artifact(), None for the component's own file.
-        """
-        artifact_type = ArtifactType(artifact_type.lower())
-        self._validate_inputs(component, artifact_type, checkpoint_step)
-        handler = self._create_data_handler(
-            component,
-            artifact_type,
-            project=project,
-            run=run,
-            checkpoint_step=checkpoint_step,
-        )
-        return handler.resolve_artifact_path(artifact_path)
-
     def save_artifact(
         self,
         component: Component,
@@ -232,7 +206,9 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
     ):
         """Read a component artifact back from the storage save_artifact() writes to, eagerly.
 
-        Errors raise, so None only means the artifact isn't stored.
+        Errors raise, so None only means the data artifact isn't stored.
+        A bytes artifact (e.g. a model or checkpoint) is logged with its full path when it's loaded,
+        so the user always sees which file is in use.
         pfund's metadata.json of the component is read by load_metadata().
 
         Args:
@@ -242,11 +218,11 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
             include_metadata: also return the artifact's own metadata, e.g. its source_sha256 stamp.
 
         Raises:
-            FileNotFoundError: nothing is stored at artifact_path, with its full path.
+            FileNotFoundError: a bytes artifact isn't stored, with its full path.
 
         Returns:
-            A LazyFrame for the data artifact, bytes for the others, None if it isn't stored.
-            With include_metadata, (artifact, metadata), (None, None) if it isn't stored.
+            A LazyFrame for the data artifact, bytes for the others, None if the data artifact isn't stored.
+            With include_metadata, (artifact, metadata), (None, None) if the data artifact isn't stored.
         """
         setup_logging(env=component.env)
         artifact_type = ArtifactType(artifact_type.lower())
@@ -267,10 +243,53 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
             raise TypeError(
                 f"data artifact of '{component.name}' must be a polars LazyFrame, got {type(data).__name__}"
             )
+        # an artifact is one partition: the data artifact is unpartitioned, a bytes artifact is read by its own partition
+        artifact_metadata = next(iter(metadata.values()), None)
+        if isinstance(data, bytes):
+            self._log_loaded(
+                component,
+                artifact_type,
+                handler.resolve_artifact_path(artifact_path),
+                artifact_metadata,
+                checkpoint_step,
+            )
         if not include_metadata:
             return data
-        # an artifact is one partition: the data artifact is unpartitioned, a bytes artifact is read by its own partition
-        return data, next(iter(metadata.values()), None)
+        return data, artifact_metadata
+
+    @staticmethod
+    def _log_loaded(
+        component: Component,
+        artifact_type: ArtifactType,
+        path: Path,
+        metadata: ArtifactMetadata | None,
+        checkpoint_step: int | None,
+    ) -> None:
+        """Logs which file was loaded and, for a model or checkpoint, what it was trained on."""
+        from pfund_kit.style import RichColor, TextStyle
+
+        from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
+
+        artifact = (
+            f"{artifact_type} (step {checkpoint_step})"
+            if artifact_type == ArtifactType.checkpoint
+            else str(artifact_type)
+        )
+        message = f"'{component.name}' loaded {artifact} {path}"
+        if artifact_type in (ArtifactType.model, ArtifactType.checkpoint):
+            trained_on = (
+                metadata.trained_on
+                if isinstance(metadata, ModelArtifactMetadata)
+                else []
+            )
+            # one line per training, oldest first, see BaseModel.trained_on
+            trained_on_lines = (
+                "".join(f"\n    {entry}" for entry in trained_on)
+                if trained_on
+                else " unknown (not recorded)"
+            )
+            message += f"\n  trained on:{trained_on_lines}"
+        component.logger.info(message, style=TextStyle.BOLD + RichColor.CYAN)
 
     def _create_data_handler(
         self,

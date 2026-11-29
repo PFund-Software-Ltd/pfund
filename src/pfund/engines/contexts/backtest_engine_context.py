@@ -3,7 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from pfund.backtest.cv.dataset_splits import DatasetSplitsInput, FoldNum, SplitPart
+    from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart
+    from pfund.backtest.cv.recipe import DatasetSplitsInput
     from pfund.engines.base_engine import DataRangeDict
 
 import os
@@ -14,6 +15,7 @@ from pfund_blocks.resolution import Resolution
 
 from pfund.backtest.cv.dataset_splits import DatasetSplits
 from pfund.backtest.cv.holdout import Holdout
+from pfund.backtest.cv.recipe import SplitRecipe
 from pfund.engines.contexts.base_engine_context import BaseEngineContext
 from pfund.engines.settings.backtest_engine_settings import BacktestEngineSettings
 from pfund.enums import BacktestMode
@@ -61,13 +63,14 @@ class BacktestEngineContext(BaseEngineContext[BacktestEngineSettings]):
             )
         # None means 100% train, so there's always a split to record what a component ran on
         assert self.data_start is not None and self.data_end is not None
-        self.dataset_splits = DatasetSplits(
+        recipe = SplitRecipe.from_input(
             Holdout(train=1.0, val=0.0, test=0.0)
             if dataset_splits is None
             else dataset_splits,
-            data_start=self.data_start,
-            data_end=self.data_end,
             split_resolution=self.settings.split_resolution,
+        )
+        self.dataset_splits = DatasetSplits(
+            recipe, data_start=self.data_start, data_end=self.data_end
         )
         self._active_split: tuple[SplitPart, FoldNum | None] | None = None
 
