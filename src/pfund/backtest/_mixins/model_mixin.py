@@ -40,7 +40,7 @@ class TrainedOn(PydanticModel):
     split_recipe: SplitRecipe
     # the split part in use, set by engine.use_split() or the default 100% train
     part: Literal["train", "trainval"]
-    # the cross-validation fold, None under holdout
+    # the fold of a train set, 0 under holdout (its only fold), None for trainval, see DatasetSplits.normalize_split()
     fold: FoldNum | None = None
     # [start, end) of each contiguous run of the rows, a cross-validation fold may have gaps.
     # derivable from the fields above, stored as what the split code produced when the model was trained

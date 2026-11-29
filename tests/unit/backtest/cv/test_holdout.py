@@ -88,7 +88,3 @@ class TestImmutability:
         assert Holdout() == Holdout(train=0.7, val=0.2, test=0.1)
         assert hash(Holdout()) == hash(Holdout(train=0.7, val=0.2, test=0.1))
         assert Holdout() != Holdout(train=0.8, val=0.1, test=0.1)
-
-
-def test_dev_aliases_val():
-    assert Holdout(train=0.6, val=0.3, test=0.1).dev == 0.3

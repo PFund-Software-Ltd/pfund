@@ -1014,7 +1014,7 @@ class TestUseSplit:
         split_engine.use_split("train")
 
         assert _x_values(split_model) == list(range(7))
-        assert split_engine.context._active_split == ("train", None)
+        assert split_engine.context._active_split == ("train", 0)
 
     def test_clear_split_restores_the_whole_range(
         self, split_engine: BacktestEngine, split_model: Any
@@ -1100,7 +1100,7 @@ class TestTrainedOn:
             [trained_on] = split_model._get_trained_on()
 
         assert trained_on.part == "train"
-        assert trained_on.fold is None
+        assert trained_on.fold == 0
         assert trained_on.intervals == [(SPLIT_DATES[0], SPLIT_DATES[7])]
 
     def test_trainval_is_allowed(self, split_engine: BacktestEngine, split_model: Any):
@@ -1129,7 +1129,7 @@ class TestTrainedOn:
         )
         model = _seed_model(engine)
 
-        assert engine.context._active_split == ("train", None)
+        assert engine.context._active_split == ("train", 0)
         assert _x_values(model) == list(range(10))
         assert model._get_trained_on()[-1].part == "train"
 

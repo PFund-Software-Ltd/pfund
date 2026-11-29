@@ -91,7 +91,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             dataset_splits=dataset_splits,
         )
         if self.dataset_splits.is_training_set_only():
-            self.context.set_active_split(("train", None))
+            self.context.set_active_split(("train", 0))
 
     @property
     def backtest_mode(self) -> BacktestMode:
@@ -314,6 +314,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             raise RuntimeError(
                 f"{self.name} has not built yet, call engine.build() first"
             )
+        part, fold = self.dataset_splits.normalize_split(part, fold)
         # set first: a component's data hash includes the active split, e.g. checked by a model's in-sample warning
         self.context.set_active_split((part, fold))
         try:
@@ -332,7 +333,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         """
         cast("BacktestMixin", self._backtestee)._clear_split()
         if self.dataset_splits.is_training_set_only():
-            self.context.set_active_split(("train", None))
+            self.context.set_active_split(("train", 0))
         else:
             self.context.set_active_split(None)
 

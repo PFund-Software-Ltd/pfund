@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, Self, TypedDict, cast
 
 if TYPE_CHECKING:
     from pfund_blocks.resolution import Resolution
@@ -32,6 +32,7 @@ from pydantic import (
     ConfigDict,
     field_serializer,
     field_validator,
+    model_validator,
 )
 
 from pfund.backtest.cv.cross_validation import CrossValidator
@@ -50,8 +51,9 @@ class SplitRecipe(PydanticModel):
     # how trainval is folded: a Holdout (one fold) or a CrossValidator (its own folds),
     # stored as its class path and constructor parameters, see _method_to_dict()
     method: Holdout | CrossValidator
-    # ratio of the sealed test tail, carved before folding; a Holdout's own .test
-    test: float
+    # ratio of the sealed test tail under cross-validation, carved before folding;
+    # None under holdout, a Holdout carries its own test ratio
+    cv_test: float | None = None
     # bar size of the grid the splits are cut on, e.g. "1d"
     split_resolution: str
 
@@ -91,6 +93,17 @@ class SplitRecipe(PydanticModel):
             )
         return method
 
+    @model_validator(mode="after")
+    def _require_cv_test(self) -> Self:
+        """Requires cv_test under cross-validation and rejects it under holdout, where the Holdout carries its own."""
+        if self.is_holdout and self.cv_test is not None:
+            raise ValueError(
+                f"cv_test={self.cv_test} is only for cross-validation, a Holdout carries its own test ratio"
+            )
+        if not self.is_holdout and self.cv_test is None:
+            raise ValueError("cv_test is required under cross-validation")
+        return self
+
     @field_serializer("method")
     def _serialize_method(self, method: Holdout | CrossValidator) -> dict[str, Any]:
         return _method_to_dict(method)
@@ -107,10 +120,10 @@ class SplitRecipe(PydanticModel):
         """
         from pfund_blocks.resolution import Resolution
 
-        test, method = _parse(dataset_splits)
+        cv_test, method = _parse(dataset_splits)
         return cls(
             method=method,
-            test=test,
+            cv_test=cv_test,
             split_resolution=repr(Resolution(split_resolution)),
         )
 
@@ -171,17 +184,16 @@ def _method_from_dict(stored: dict[str, Any]) -> Holdout | CrossValidator:
 
 def _parse(
     dataset_splits: DatasetSplitsInput,
-) -> tuple[float, Holdout | CrossValidator]:
-    """The test ratio and the folds recipe; a holdout carries its own test ratio."""
+) -> tuple[float | None, Holdout | CrossValidator]:
+    """The cross-validation test ratio and the method; None under holdout, a Holdout carries its own test ratio."""
     if isinstance(dataset_splits, Holdout):
-        return dataset_splits.test, dataset_splits
+        return None, dataset_splits
     if isinstance(dataset_splits, CrossValidator):
         return 0.0, dataset_splits
     if isinstance(dataset_splits, bool):
         raise TypeError("`dataset_splits` must not be a bool")
     if isinstance(dataset_splits, int):
-        holdout = _parse_int(dataset_splits)
-        return holdout.test, holdout
+        return None, _parse_int(dataset_splits)
     if isinstance(dataset_splits, dict):
         return _parse_dict(dataset_splits)
     raise TypeError(
@@ -207,7 +219,7 @@ def _parse_int(dataset_splits: int) -> Holdout:
 
 def _parse_dict(
     splits: DatasetSplitsDict,
-) -> tuple[float, Holdout | CrossValidator]:
+) -> tuple[float | None, Holdout | CrossValidator]:
     """Either test + folds, or holdout ratios (validated by ``Holdout``)."""
     if "folds" in splits:
         unknown_keys = set(splits) - {"test", "folds"}
@@ -264,5 +276,4 @@ def _parse_dict(
                 + f"'{missing}' from {provided}"
             )
         provided[missing] = max(0.0, remainder)
-    holdout = Holdout(**provided)
-    return holdout.test, holdout
+    return None, Holdout(**provided)

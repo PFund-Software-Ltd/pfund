@@ -69,7 +69,9 @@ class DatasetSplits:
         if isinstance(recipe.method, Holdout):
             self.test, self.folds = _cut_holdout(recipe.method, num_times)
         else:
-            self.test, self.folds = _cut_folds(recipe.method, recipe.test, self.grid)
+            # set under cross-validation, see SplitRecipe._require_cv_test()
+            assert recipe.cv_test is not None
+            self.test, self.folds = _cut_folds(recipe.method, recipe.cv_test, self.grid)
 
     @property
     def is_holdout(self) -> bool:
@@ -87,6 +89,17 @@ class DatasetSplits:
         """
         return self.is_holdout and self.test.size == 0 and self.folds[0].val.size == 0
 
+    def normalize_split(
+        self, part: SplitPart, fold: FoldNum | None = None
+    ) -> tuple[SplitPart, FoldNum | None]:
+        """The split in its one form: a holdout's ``train``/``val`` without a fold is fold 0, its only fold.
+
+        So the same split is always the same value, e.g. in the active split, the data hash and TrainedOn.
+        """
+        if part in ("train", "val") and fold is None and self.is_holdout:
+            return part, 0
+        return part, fold
+
     def positions(
         self, part: SplitPart, fold: FoldNum | None = None
     ) -> NDArray[np.int64]:
@@ -98,6 +111,7 @@ class DatasetSplits:
             fold: required for ``train``/``val`` under cross-validation,
                 optional (only 0) under holdout, not allowed otherwise.
         """
+        part, fold = self.normalize_split(part, fold)
         if part in ("trainval", "test"):
             if fold is not None:
                 raise ValueError(f"'{part}' does not take a fold, got fold={fold}")
@@ -110,12 +124,10 @@ class DatasetSplits:
                 f"part must be 'train', 'val', 'trainval' or 'test', got {part!r}"
             )
         if fold is None:
-            if not self.is_holdout:
-                raise ValueError(
-                    f"'{part}' needs fold= under cross-validation, "
-                    + f"e.g. fold=0..{self.num_folds - 1}"
-                )
-            fold = 0
+            raise ValueError(
+                f"'{part}' needs fold= under cross-validation, "
+                + f"e.g. fold=0..{self.num_folds - 1}"
+            )
         if not 0 <= fold < self.num_folds:
             raise IndexError(
                 f"fold must be in 0..{self.num_folds - 1}, got fold={fold}"

@@ -244,16 +244,11 @@ class BacktestMixin(ComponentMixin):
 
     @override
     def _data_fields(self) -> dict[str, Any]:
-        splits = self.dataset_splits
-        active_split = self.context._active_split
-        if active_split is not None:
-            part, fold = active_split
-            if splits.is_holdout and part in ("train", "val") and fold is None:
-                active_split = (part, 0)
         return {
             **super()._data_fields(),
-            "dataset_splits": splits.to_dict(),
-            "active_split": active_split,
+            "dataset_splits": self.dataset_splits.to_dict(),
+            # already normalized, see BacktestEngine.use_split()
+            "active_split": self.context._active_split,
         }
 
     def to_dict(self) -> dict[str, Any]:

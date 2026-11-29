@@ -37,8 +37,3 @@ class Holdout:
                 "holdout ratios must sum to 1.0, "
                 + f"got {ratios} summing to {sum(ratios.values())}"
             )
-
-    @property
-    def dev(self) -> float:
-        """Alias retained for pfund's existing train/dev/test terminology."""
-        return self.val
