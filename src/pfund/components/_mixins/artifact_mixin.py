@@ -153,7 +153,8 @@ class ArtifactMixin:
 
     @property
     def _data_sha256(self) -> str:
-        return hashlib.sha256(stable_dumps(self._data_fields()).encode()).hexdigest()
+        # dir-name key only (data=<hash>), unique per component; 64 bits leaves collisions negligible
+        return hashlib.sha256(stable_dumps(self._data_fields()).encode()).hexdigest()[:16]
 
     def get_artifact_stamp(self) -> dict[str, str]:
         """Return the component, source and data hashes, also callable through ActorProxy."""
