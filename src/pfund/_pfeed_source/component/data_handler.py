@@ -26,7 +26,7 @@ from pfeed.enums import DataLayer
 from pfeed.io.base_io import BaseIO, DatasetKey
 from pfeed.io.blob_io import BlobIO
 from pfund_kit.utils.temporal import get_utc_now
-from pydantic import AliasChoices, Field
+from pydantic import Field
 
 from pfund._pfeed_source.base.data_handler import PFundBaseDataHandler
 from pfund._pfeed_source.data_category import PFundDataCategory
@@ -64,7 +64,7 @@ class SourceArtifactMetadata(ArtifactMetadata):
     matching the source_sha256 of the artifacts that code wrote, see DatasetArtifactMetadata.
     """
 
-    source_sha256: str | None = None
+    source_sha256: str
 
     @classmethod
     def from_component(cls, component: Component) -> Self:
@@ -74,18 +74,17 @@ class SourceArtifactMetadata(ArtifactMetadata):
 class DatasetArtifactMetadata(ArtifactMetadata):
     """The stamp of an artifact of a data selection (see DatasetArtifact), checked on load, see _get_stale_reason().
 
-    No data range: the artifact's data={data_sha256} dir already hashes it, see ArtifactMixin._data_fields().
+    No data selection (incl. the data range and the split): an artifact may be loaded under another one on purpose,
+    e.g. a model trained on train is loaded under test, see BaseModel.load(artifact_path=...).
+    What a model was trained on is stamped by ModelArtifactMetadata.trained_on instead.
     """
 
     # hash of the code that wrote the artifact (component._source_sha256), stamped per artifact, not in metadata.json:
     # metadata.json is rewritten every run, the artifact only when it is rewritten, so a match means it came from this code.
-    # None for an artifact written before it was stamped, i.e. unknown code
-    source_sha256: str | None = None
+    source_sha256: str
     # hash of the component's setup that wrote the artifact (component._component_sha256), stamped for the same reason:
-    # the component's dir is reused across reruns, so an artifact written with other params/config/children is stale
-    component_sha256: str | None = Field(
-        default=None, validation_alias=AliasChoices("component_sha256", "setup_sha256")
-    )
+    # the component's dir is reused across reruns, so an artifact written with another setup is stale
+    component_sha256: str
 
     @classmethod
     def from_component(cls, component: Component) -> Self:
@@ -100,8 +99,7 @@ class DataArtifactMetadata(DatasetArtifactMetadata):
 
     # the signal columns of the trading df (component._signal_cols when it is written), stamped with the df:
     # metadata.json is written at build time, before default names are filled in by to_signals().
-    # None for a df written before it was stamped
-    signal_cols: list[str] | None = None
+    signal_cols: list[str]
 
     @classmethod
     def from_component(cls, component: Component) -> Self:

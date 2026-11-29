@@ -11,7 +11,6 @@ if TYPE_CHECKING:
     from pfeed.io.table_io import TableIO, VacuumResult
     from pfund_blocks.datas import BarData
 
-    from pfund._pfeed_source.component.data_handler import DataArtifactMetadata
     from pfund._pfeed_source.component.data_model import DataArtifact
     from pfund.typing import ColumnName, Component
 
@@ -146,8 +145,8 @@ class TradingStore:
 
         return not df.filter(predicate).is_empty()
 
-    # TODO: check if df is a valid trading df (features + signals)
     def set_df(self, df: pl.DataFrame):
+        """Sets the trading df, it may be features only, e.g. before signals are computed, see component._has_signals()."""
         self._df = df
 
     def get_df(
@@ -295,30 +294,8 @@ class TradingStore:
         self._df = df
 
     def materialize(self):
-        """Load this component's own persisted trading_df (data artifact).
-
-        Raises:
-            FileNotFoundError: the trading_df isn't stored.
-            StaleArtifactError: the trading_df was written with a different setup or by different code,
-                its signals can't be reused, see _get_stale_reason().
-        """
-        from pfund.errors import StaleArtifactError
-
-        component = self._component
-        lf, metadata = component._feed.load_artifact(
-            component, ArtifactType.data, include_metadata=True
-        )
-        if lf is None:
-            raise FileNotFoundError(f"no saved trading df found for '{component.name}'")
-        metadata = cast("DataArtifactMetadata | None", metadata)
-        if reason := component._get_stale_reason(metadata):
-            raise StaleArtifactError(
-                f"'{component.name}' saved trading df is stale: {reason}"
-            )
-        self._df = cast("pl.LazyFrame", lf).collect()
-        # the names the df was written with, stamped with it, see DataArtifactMetadata.signal_cols
-        if metadata and metadata.signal_cols:
-            component.set_signal_cols(metadata.signal_cols)
+        """Load this component's own persisted trading_df (data artifact), see load_df()."""
+        self._df = self._component.load_df().collect()
 
     # TODO: add watermark?
     def persist_to_datalake(self) -> None:
@@ -332,12 +309,8 @@ class TradingStore:
         TradingStore for the current persistence interval.
         """
         # nothing to persist yet (e.g. component still warming up)
-        component = self._component
-        has_signals = self._df is not None and any(
-            col in self._df.columns for col in component._signal_cols
-        )
-        if not has_signals:
-            self.logger.debug(f"{component.name} has no signals to persist yet")
+        if not self._component._has_signals():
+            self.logger.debug(f"{self._component.name} has no signals to persist yet")
             return
         # FIXME: should not always write the whole df
         self._component.save_df()

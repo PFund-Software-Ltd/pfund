@@ -56,25 +56,57 @@ class DataFrameMixin(ComponentBaseMixin):
     def load_df(self) -> pl.LazyFrame:
         """Reads back the trading df saved by save_df(), i.e. the component's data artifact.
 
-        Returns the df only, the component's trading df in memory is left as is.
-        Warns if the df is stale, it is still returned, e.g. to inspect an older run's df.
+        Returns the df, the component's trading df in memory is left as is.
+        Sets the component's signal columns to the names the df was written with, see DataArtifactMetadata.signal_cols.
+
+        Raises:
+            FileNotFoundError: the trading df isn't stored.
+            StaleArtifactError: the trading df was written with a different setup or by different code,
+                its signals can't be reused, see _get_stale_reason().
         """
+        from pfund.errors import StaleArtifactError
+
+        component = cast("Component", self)
         data, metadata = self._feed.load_artifact(
-            cast("Component", self), ArtifactType.data, include_metadata=True
+            component, ArtifactType.data, include_metadata=True
         )
         if data is None:
             raise FileNotFoundError(
                 f"no saved trading df found for '{self.name}'; call save_df() first"
             )
-        component = cast("Component", self)
-        if reason := component._get_stale_reason(
-            cast("DataArtifactMetadata | None", metadata)
-        ):
-            self.logger.warning(f"'{self.name}' saved trading df is stale: {reason}")
+        metadata = cast("DataArtifactMetadata | None", metadata)
+        if reason := component._get_stale_reason(metadata):
+            raise StaleArtifactError(
+                f"'{self.name}' saved trading df is stale: {reason}"
+            )
+        if metadata and metadata.signal_cols:
+            component.set_signal_cols(metadata.signal_cols)
         return cast("pl.LazyFrame", data)
 
+    def _has_signals(self) -> bool:
+        """True if the trading df is a complete one (features + signals), i.e. every signal column is in it.
+
+        Not before signals are computed, e.g. the df is still the features df, or signal_cols are not set yet.
+        """
+        df = self.store._df
+        signal_cols = self._signal_cols
+        return (
+            df is not None
+            and bool(signal_cols)
+            and all(col in df.columns for col in signal_cols)
+        )
+
     def save_df(self) -> None:
-        """Saves the component's trading df as its data artifact, read back by load_df()."""
+        """Saves the component's trading df as its data artifact, read back by load_df().
+
+        Raises:
+            RuntimeError: the trading df has no signals yet, e.g. it is still the features df, see _has_signals().
+        """
+        if not self._has_signals():
+            raise RuntimeError(
+                f"'{self.name}' trading df has no signals yet (signal_cols={self._signal_cols}), "
+                + "compute them before save_df()"
+            )
         self._feed.save_artifact(
             cast("Component", self),
             ArtifactType.data,

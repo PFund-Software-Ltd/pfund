@@ -113,8 +113,9 @@ class ArtifactMixin:
         - `_component_sha256` answers "were these produced by this component as it is set up now?",
           i.e. the same params, config and children.
         - `_source_sha256` answers "were these produced by the code that's running now?"
-        - the data selection (incl. the data range) needs no stamp: the trading df, model and checkpoints
-          are stored in the selection's own data={data_sha256} dir, see _data_sha256.
+        - the data selection (incl. the data range and the split) isn't stamped: the trading df, model and
+          checkpoints are stored in the selection's own data={data_sha256} dir, see _data_sha256, but a model
+          may be loaded from another one on purpose (artifact_path), what it was trained on is its trained_on.
         See _get_stale_reason().
         """
         try:
@@ -168,7 +169,9 @@ class ArtifactMixin:
     def _get_stale_reason(self, metadata: DatasetArtifactMetadata | None) -> str | None:
         """Why an artifact stamped with `metadata` doesn't belong to the component as it runs now, None if it does.
 
-        The data selection (incl. the data range) isn't checked: the artifact is found in its data={data_sha256} dir.
+        The data selection (incl. the data range and the split) isn't checked: an artifact may be loaded under
+        another one on purpose, e.g. a model trained on train is loaded under test via artifact_path.
+        Whether a loaded model is used on the rows it was trained on is warned by BacktestModelMixin._warn_if_in_sample().
 
         Args:
             metadata: the artifact's per-partition metadata, None if it has none.
@@ -176,7 +179,7 @@ class ArtifactMixin:
         if metadata is None:
             return "it has no stamp"
         if metadata.component_sha256 != self._component_sha256:
-            return "its setup (params, config or child components) has changed"
+            return "its setup (declared data, params, config, signal columns or child components) has changed"
         if metadata.source_sha256 != self._source_sha256:
             return "its code has changed"
         return None
