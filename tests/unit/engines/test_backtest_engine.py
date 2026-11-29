@@ -1042,6 +1042,26 @@ class TestUseSplit:
 
         assert _x_values(split_model) == [7, 8]
 
+    def test_failed_switch_keeps_the_previous_split(
+        self, split_engine: BacktestEngine, split_model: Any
+    ):
+        split_engine.use_split("train")
+
+        with pytest.raises(IndexError, match="fold must be in"):
+            split_engine.use_split("val", fold=9)
+
+        assert _x_values(split_model) == list(range(7))
+        assert split_engine.context._active_split == ("train", 0)
+
+    def test_failed_first_split_leaves_no_split(
+        self, split_engine: BacktestEngine, split_model: Any
+    ):
+        with pytest.raises(IndexError, match="fold must be in"):
+            split_engine.use_split("val", fold=9)
+
+        assert split_model.df.get_column("x").to_list() == list(range(10))
+        assert split_engine.context._active_split is None
+
     def test_context_manager_clears_on_exit(
         self, split_engine: BacktestEngine, split_model: Any
     ):
@@ -1068,19 +1088,19 @@ class TestApplySplit:
         y = pl.Series("y", [i * 10 for i in range(10)])
 
         with split_engine.use_split("val"):
-            assert split_engine.apply_split(y).to_list() == [70, 80]
+            assert split_model.apply_split(y).to_list() == [70, 80]
 
     def test_is_aligned_with_x(self, split_engine: BacktestEngine, split_model: Any):
         y = pl.Series("y", list(range(10)))
 
         with split_engine.use_split("train"):
-            assert split_engine.apply_split(y).to_list() == _x_values(split_model)
+            assert split_model.apply_split(y).to_list() == _x_values(split_model)
 
     def test_requires_an_active_split(
         self, split_engine: BacktestEngine, split_model: Any
     ):
         with pytest.raises(RuntimeError, match="No dataset split is active"):
-            split_engine.apply_split(pl.Series("y", list(range(10))))
+            split_model.apply_split(pl.Series("y", list(range(10))))
 
     def test_rejects_data_aligned_with_the_split_x(
         self, split_engine: BacktestEngine, split_model: Any
@@ -1089,7 +1109,26 @@ class TestApplySplit:
             split_engine.use_split("train"),
             pytest.raises(ValueError, match="row-aligned"),
         ):
-            split_engine.apply_split(pl.Series("y", list(range(7))))
+            split_model.apply_split(pl.Series("y", list(range(7))))
+
+    def test_aligns_with_a_child_components_trading_df(
+        self, split_engine: BacktestEngine
+    ):
+        # the strategy has one row per date, its child model two (e.g. two products)
+        strategy = split_engine.add_strategy(MyStrategy(), "1d", name="alpha")
+        strategy.store.set_df(pl.DataFrame({"date": SPLIT_DATES, "x": list(range(10))}))
+        child = strategy.add_model(_SplitModel(LinearRegression()), name="child")
+        child_dates = [date for date in SPLIT_DATES for _ in range(2)]
+        child.store.set_df(pl.DataFrame({"date": child_dates, "x": list(range(20))}))
+        strategy._is_built = child._is_built = split_engine._is_built = True
+        y = pl.Series("y", list(range(20)))
+
+        with split_engine.use_split("val"):
+            assert child.apply_split(y).to_list() == _x_values(child)
+            assert _x_values(child) == [14, 15, 16, 17]
+            # the strategy has 10 rows, not y's 20
+            with pytest.raises(ValueError, match="row-aligned"):
+                strategy.apply_split(y)
 
 
 class TestTrainedOn:

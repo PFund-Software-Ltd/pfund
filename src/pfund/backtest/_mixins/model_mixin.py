@@ -173,7 +173,7 @@ class BacktestModelMixin(BacktestMixin):
         Untrained since a load, e.g. saved under another data selection, it's only the loaded model's.
 
         pfund doesn't see what fit() receives, so with dataset_splits beyond 100% train on the engine,
-        the model must be trained and saved under engine.use_split(), with engine.apply_split() for its target etc.
+        the model must be trained and saved under engine.use_split(), with model.apply_split() for its target etc.
         With 100% train (the default), the train set is in use without use_split().
 
         Raises:

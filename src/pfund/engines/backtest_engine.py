@@ -9,7 +9,6 @@ if TYPE_CHECKING:
 
     from pfund.backtest._mixins.backtest_mixin import BacktestMixin
     from pfund.backtest.cv.dataset_splits import DatasetSplits, FoldNum, SplitPart
-    from pfund.backtest.cv.indexing import SplittableData
     from pfund.backtest.cv.recipe import DatasetSplitsInput
     from pfund.components.features.feature_base import BaseFeature
     from pfund.components.models.model_base import BaseModel, UnderlyingModel
@@ -291,14 +290,14 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
 
         pfund's internal flow reads X (features df, backtest()), so it then works on that
         split without passing X_train etc. around. Any other data row-aligned with X
-        (a target y, sample weights, ...) is split with apply_split().
+        (a target y, sample weights, ...) is split with the component's apply_split().
         The split is recorded, so model.save() stamps what the model was trained on.
 
         Use it as a context manager, so the split can't leak into the code after it:
 
             engine.build()
             with engine.use_split("train", fold=k):
-                model.fit(model.X, engine.apply_split(y))
+                model.fit(model.X, model.apply_split(y))
                 model.save()
             with engine.use_split("val", fold=k):
                 model.predict(model.X)
@@ -315,13 +314,24 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
                 f"{self.name} has not built yet, call engine.build() first"
             )
         part, fold = self.dataset_splits.normalize_split(part, fold)
+        backtestee = cast("BacktestMixin", self._backtestee)
+        previous_split = self.context._active_split
         # set first: a component's data hash includes the active split, e.g. checked by a model's in-sample warning
         self.context.set_active_split((part, fold))
         try:
-            cast("BacktestMixin", self._backtestee)._use_split(part, fold)
+            backtestee._use_split(part, fold)
         except Exception:
-            # e.g. a child has no rows in the part: undo the components already split and the active split
+            # e.g. a child has no rows in the part: undo the components already split,
+            # then go back to the split in use before, so a failed call changes nothing
             self.clear_split()
+            is_previous_split_lost = (
+                previous_split is not None
+                and previous_split != self.context._active_split
+            )
+            if is_previous_split_lost:
+                self.context.set_active_split(previous_split)
+                # it was just in use on the same data, so it can't fail
+                backtestee._use_split(*previous_split)
             raise
         return _SplitScope(self)
 
@@ -336,30 +346,6 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             self.context.set_active_split(("train", 0))
         else:
             self.context.set_active_split(None)
-
-    def apply_split[DataT: SplittableData](self, data: DataT) -> DataT:
-        """The rows of `data` in the split set by use_split(), i.e. row-aligned with X.
-
-        `data` needs no `date` column of its own: it only has to be row-aligned 1:1 with
-        the backtestee's trading df over the whole data range (same length and order),
-        e.g. a target y, class labels or sample weights built from model.df before use_split().
-
-            y = model.df.get_column(close).shift(-1) / model.df.get_column(close) - 1.0
-            with engine.use_split("train"):
-                model.fit(model.X, engine.apply_split(y))
-
-        Args:
-            data: a DataFrame, Series, or ndarray row-aligned 1:1 with the whole trading df.
-        """
-        from pfund.backtest.cv.indexing import validate_aligned
-
-        part, fold = self.context.active_split
-        backtestee = cast("BacktestMixin", self._backtestee)
-        validate_aligned(data, backtestee._get_trading_df())
-        split_data = backtestee._take_split(data, part, fold)
-        # use_split() has already rejected an empty split part
-        assert split_data is not None
-        return split_data
 
     def run(
         self,

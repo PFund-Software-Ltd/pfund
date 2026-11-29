@@ -47,9 +47,7 @@ class BacktestDataFrame(ProductBacktestMixin, PortfolioBacktestMixin, pl.DataFra
         compound: bool = True,
         check: bool = True,
     ) -> Self:
-        raise NotImplementedError(
-            "BacktestDataFrame is an annotation-only type."
-        )
+        raise NotImplementedError("BacktestDataFrame is an annotation-only type.")
 
 
 class BacktestMixin(ComponentMixin):
@@ -197,13 +195,36 @@ class BacktestMixin(ComponentMixin):
         rows = self.dataset_splits.row_indices(self._get_trading_df(), part, fold)
         return None if rows.size == 0 else take_rows(data, rows)
 
+    def apply_split[DataT: SplittableData](self, data: DataT) -> DataT:
+        """The rows of `data` in the split set by engine.use_split(), i.e. row-aligned with this component's X.
+
+        `data` needs no `date` column of its own: it only has to be row-aligned 1:1 with
+        this component's trading df over the whole data range (same length and order),
+        e.g. a target y, class labels or sample weights built from model.df before use_split().
+
+            y = model.df.get_column(close).shift(-1) / model.df.get_column(close) - 1.0
+            with engine.use_split("train"):
+                model.fit(model.X, model.apply_split(y))
+
+        Args:
+            data: a DataFrame, Series, or ndarray row-aligned 1:1 with this component's whole trading df.
+        """
+        from pfund.backtest.cv.indexing import validate_aligned
+
+        part, fold = self.context.active_split
+        validate_aligned(data, self._get_trading_df())
+        split_data = self._take_split(data, part, fold)
+        # use_split() has already rejected an empty split part
+        assert split_data is not None
+        return split_data
+
     def _use_split(self, part: SplitPart, fold: FoldNum | None = None) -> None:
         """Sets the trading df of this component and its children to their rows in one split part, so X (its features) holds that split.
 
         Internal, called by BacktestEngine.use_split(): the split is engine state,
         so a component never sits on a different split from its parent.
         """
-        # raises if the trading df is not ready, i.e. the engine hasn't run yet
+        # raises if the trading df is not ready, i.e. the engine hasn't been built yet
         trading_df = self._get_trading_df()
         split_df = self._take_split(trading_df, part, fold)
         if split_df is None:
