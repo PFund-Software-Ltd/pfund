@@ -40,6 +40,22 @@ def _get_pfund_version() -> str:
     return version("pfund")
 
 
+def _get_versions() -> dict[str, str]:
+    """The versions of python and the packages a run's results depend on, e.g. pfeed loads its data.
+
+    A package that isn't installed is left out, e.g. mtflow.
+    """
+    import platform
+    from contextlib import suppress
+    from importlib.metadata import PackageNotFoundError, version
+
+    versions = {"python": platform.python_version()}
+    for package in ("pfund", "pfeed", "pfund-blocks", "mtflow"):
+        with suppress(PackageNotFoundError):
+            versions[package] = version(package)
+    return versions
+
+
 class ArtifactMetadata(BaseDataMetadata):
     """pfeed's per-partition metadata of a component artifact, i.e. the IO's commit marker.
 
@@ -347,6 +363,7 @@ class PFundComponentDataHandler(
             "schema_version": self.METADATA_SCHEMA_VERSION,
             # isoformat(): default=str below would write it with a space instead of the ISO "T"
             "created_at": get_utc_now().isoformat(),
+            "versions": _get_versions(),
             # in backtesting, it also has backtest_mode, see BacktestMixin.to_dict()
             **self._data_model.component.to_dict(),
         }

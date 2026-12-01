@@ -619,6 +619,14 @@ class ComponentBaseMixin:
     def get_signal_cols(self) -> list[str]:
         return self._signal_cols
 
+    @ray_method
+    def get_products(self) -> dict[ProductName, BaseProduct]:
+        return self.products
+
+    @ray_method
+    def get_resolution(self) -> Resolution:
+        return self.resolution
+
     def _get_default_name(self):
         return self.__class__.__name__
 

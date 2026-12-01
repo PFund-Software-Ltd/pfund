@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pfund.components.actor_proxy import ActorProxy
     from pfund.components.strategies.strategy_base import BaseStrategy
     from pfund.engines.settings.base_engine_settings import BaseEngineSettings
-    from pfund.typing import ComponentName
+    from pfund.typing import Component, ComponentName
 
     class DataRangeDict(TypedDict, total=False):
         start_date: Required[str]
@@ -355,4 +355,34 @@ class BaseEngine[
         )
         for strategy in self._strategies.values():
             strategy._build(project=project, run=run)
+        if self._mtflow_run is not None:
+            # the user's own metadata wins on a clash; recorded in mtflow.db when the run ends
+            self._mtflow_run.metadata = {
+                "pfund_metadata": self._create_mtflow_run_metadata(),
+                **self._mtflow_run.metadata,
+            }
         self._is_built = True
+
+    def _create_mtflow_run_metadata(self) -> dict[str, Any]:
+        """pfund's summary of the run in its mtflow run's row: what ran, on what and over which period.
+
+        The details are in each component's metadata.json, in the run's dir.
+        """
+        return {
+            "data_start": str(self._context.data_start),
+            "data_end": str(self._context.data_end),
+            "components": {
+                strat: self._summarize_component(strategy)
+                for strat, strategy in self._strategies.items()
+            },
+        }
+
+    @staticmethod
+    def _summarize_component[ComponentT: Component](
+        component: ComponentT | ActorProxy[ComponentT],
+    ) -> dict[str, Any]:
+        """What the component runs on, in the mtflow run's metadata."""
+        return {
+            "products": sorted(component.get_products()),
+            "resolution": repr(component.get_resolution()),
+        }

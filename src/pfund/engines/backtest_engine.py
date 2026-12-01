@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, assert_never, cast
+from typing import TYPE_CHECKING, Any, Literal, assert_never, cast, override
 
 if TYPE_CHECKING:
     import polars as pl
@@ -177,6 +177,16 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             resolution,
             name=self._dummy_strategy_name,
         )
+
+    @override
+    def _create_mtflow_run_metadata(self) -> dict[str, Any]:
+        """Summarizes the backtestee, not the dummy strategy hosting a model/feature, and adds the backtest mode."""
+        backtestee = self._backtestee
+        return {
+            **super()._create_mtflow_run_metadata(),
+            "backtest_mode": str(self.backtest_mode),
+            "components": {backtestee.name: self._summarize_component(backtestee)},
+        }
 
     @property
     def _backtestee(self) -> Component:
