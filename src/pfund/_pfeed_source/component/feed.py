@@ -37,9 +37,22 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
     DataModel: ClassVar[type[PFundComponentDataModel]] = PFundComponentDataModel
     data_domain: ClassVar[PFundDataCategory] = PFundDataCategory.COMPONENT_DATA
 
-    @classmethod
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # where the component's artifacts are stored, i.e. runs/<env>/<project>/<run>/, see set_run()
+        self._project: str | None = None
+        self._run: str | None = None
+
+    def set_run(self, *, project: str | None, run: str | None) -> None:
+        """Sets the project and run the component's artifacts are stored under, e.g. an mtflow run's.
+
+        None means PFundBaseDataModel's defaults, i.e. default_project/default_run.
+        """
+        self._project, self._run = project, run
+
+    # NOTE: an instance method (unlike pfeed's classmethod), it falls back to the project/run set by set_run()
     def create_data_model(
-        cls,
+        self,
         component: Component,
         artifact_type: ArtifactType | str,
         checkpoint_step: int | None = None,
@@ -52,14 +65,16 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
             component: the component the artifact belongs to.
             artifact_type: the artifact, e.g. 'data', 'model'.
             checkpoint_step: step of the checkpoint artifact, only for artifact_type='checkpoint'.
+            project: the project the artifact is stored under, the one set by set_run() if None.
+            run: the run the artifact is stored under, the one set by set_run() if None.
         """
         artifact_type = ArtifactType(artifact_type.lower())
-        return cls.DataModel.from_component(
+        return self.DataModel.from_component(
             component=component,
             artifact_type=artifact_type,
-            data_source=cls.DataSource.metadata.name,
-            project=project,
-            run=run,
+            data_source=self.DataSource.metadata.name,
+            project=project if project is not None else self._project,
+            run=run if run is not None else self._run,
             checkpoint_step=checkpoint_step,
         )
 

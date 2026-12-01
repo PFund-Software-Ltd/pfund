@@ -437,11 +437,11 @@ class BacktestMixin(ComponentMixin):
             return super()._gather()
 
     @override
-    def _build(self) -> None:
+    def _build(self, project: str | None = None, run: str | None = None) -> None:
         if self._is_dummy_strategy():
             # the dummy strategy only hosts its component, nothing of its own to build
             component = cast("BaseModel | BaseFeature", self.components[0])
-            component._build()
+            component._build(project=project, run=run)
             self._is_built = True
         else:
-            return super()._build()
+            return super()._build(project=project, run=run)

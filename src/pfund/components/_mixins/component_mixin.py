@@ -548,14 +548,24 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         else:
             self.logger.debug(f"'{self.name}' has already gathered")
 
-    def _build(self) -> None:
-        """Loads the data and builds the stores (e.g. X) of a gathered component, bottom-up."""
+    def _build(self, project: str | None = None, run: str | None = None) -> None:
+        """Loads the data and builds the stores (e.g. X) of a gathered component, bottom-up.
+
+        Args:
+            project: the project the component's artifacts are stored under, e.g. the engine's mtflow run's,
+                None for default_project, see PFundComponentFeed.set_run().
+            run: the run the component's artifacts are stored under, e.g. the engine's mtflow run's name,
+                None for default_run.
+                Passed down in this call, since it also reaches a remote component in its Ray actor.
+        """
         # NOTE: use is_built to avoid a component being built multiple times when it's a shared component
         if not self._is_built:
             assert self._is_gathered, f"'{self.name}' must be gathered before build"
+            # NOTE: before anything is stored, so every artifact goes under the run
+            self._feed.set_run(project=project, run=run)
             # 1. Build dependencies completely, bottom-up.
             for component in self.components:
-                component._build()
+                component._build(project=project, run=run)
 
             # 2. Capture the component definition and declared inputs before materialization.
             _ = self._component_sha256

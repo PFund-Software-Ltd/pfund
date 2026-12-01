@@ -387,7 +387,7 @@ class TradeEngine(
         return trading_venue
 
     @override
-    def build(self) -> None:
+    def _build(self) -> None:
         if not self._is_built:
             from pfund_kit.utils.ray import is_ray_initialized
 
@@ -395,14 +395,17 @@ class TradeEngine(
             # Ray already running means someone else owns it, e.g. this engine
             # runs inside a Ray actor; shutting it down would kill that actor.
             self._owns_ray = not is_ray_initialized()
-        super().build()
+        super()._build()
 
     @override
     def run(self, *, run: MTFlowRun | None = None):
         if self.is_running():
             raise RuntimeError("Engine is already running")
         try:
-            self.build()
+            # NOTE: before _build(), which stores the artifacts under the mtflow run
+            if run is not None:
+                self._use_mtflow_run(run)
+            self._build()
             # NOTE: venues and loops must be up before the strategies start, on_start() may place orders
             self._setup()
             super().run(run=run)

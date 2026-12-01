@@ -63,6 +63,8 @@ class BaseEngine[
         self._logger: ColoredLogger = cast("ColoredLogger", logging.getLogger("pfund"))
         self._is_running = False
         self._is_built = False
+        # set by run(run=...), see _use_mtflow_run()
+        self._mtflow_run: MTFlowRun | None = None
         self._strategies: dict[
             ComponentName, BaseStrategy | ActorProxy[BaseStrategy]
         ] = {}
@@ -166,7 +168,9 @@ class BaseEngine[
             # TODO: pass self._simulated_venue_configs.get(venue) and config (for the internal read-only real venue)
             # when SimulatedVenue accepts them
             return SimulatedVenue.for_venue(venue)(
-                env=cast("Literal[Environment.BACKTEST, Environment.SANDBOX]", self.env),
+                env=cast(
+                    "Literal[Environment.BACKTEST, Environment.SANDBOX]", self.env
+                ),
                 engine_feed=self._feed,
                 config=config,
             )
@@ -283,34 +287,24 @@ class BaseEngine[
     def get_strategy(self, name: str) -> BaseStrategy | ActorProxy[BaseStrategy]:
         return self._strategies[name]
 
+    def _use_mtflow_run(self, run: MTFlowRun) -> None:
+        import mtflow
+
+        if run.env != self.env:
+            raise RuntimeError(f"MTFlowRun had a different env {run.env}")
+        mtflow.configure(data_path=self.context.config.data_path)
+        self._mtflow_run = run
+
     def run(self, *, run: MTFlowRun | None = None):
         if self.is_running():
             raise RuntimeError("Engine is already running")
-        # try:
-        #     import mtflow
-        # except ImportError:
-        #     mtflow = None
-        # TODO: re-enable mtflow
-        mtflow = None
-        run = run or (mtflow.get_run() if mtflow else None)
         if run is not None:
-            assert mtflow is not None
-            client = mtflow.get_client()
-            assert client is not None
-            mtflow.configure(
-                # NOTE: use datalake_path, not pfund's data_path
-                data_path=str(self._context.datalake_storage_config.data_path)
-            )
-            client.set_env(self.env)
-            # TODO: removed these 2 functions, should use data handler
-            # self._context.set_project_name(run.project)
-            # self._context.set_run_name(run.name)
+            self._use_mtflow_run(run)
         self._logger.warning(
             f"{self.env} {self.name} is running (data_range=({self._context.data_start}, {self._context.data_end}))",
             style=_ENV_COLORS[self.env],
         )
-        if not self._is_built:
-            self.build()
+        self._build()
         self._is_running = True
 
         for strategy in self._strategies.values():
@@ -339,17 +333,11 @@ class BaseEngine[
                 f"Component names must be unique across the engine, duplicates: {duplicates}"
             )
 
-    def build(self) -> None:
+    def _build(self) -> None:
         """Gathers and validates every component, then loads their data and builds their stores (e.g. X).
 
-        After build(), components are ready to use, e.g. in vectorized backtesting:
-
-            engine.build()
-            engine.use_split("train")
-            strategy.backtest(strategy.X)
-
-        run() calls it if it has not been called. Calling it again is a no-op.
-        It does not start the engine or the strategies.
+        Internal: run() is the only entry point, so nothing is built before run() is called.
+        Calling it again is a no-op. It does not start the engine or the strategies.
         """
         if self._is_built:
             self._logger.debug(f"{self.name} has already built")
@@ -359,7 +347,12 @@ class BaseEngine[
             strategy: BaseStrategy | ActorProxy[BaseStrategy]
             strategy._gather()
         self._assert_unique_component_names()
-        # TODO: mtflow, build() saves the source artifacts before run(run=...) could configure a tracking run
+        # only the names go to the components, not the mtflow run (it holds its client)
+        project, run = (
+            (self._mtflow_run.project, self._mtflow_run.name)
+            if self._mtflow_run is not None
+            else (None, None)
+        )
         for strategy in self._strategies.values():
-            strategy._build()
+            strategy._build(project=project, run=run)
         self._is_built = True

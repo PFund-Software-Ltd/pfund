@@ -1,8 +1,8 @@
-"""Tests BacktestEngine: construction, the add-component and add-data flows, build() and run(), plus the
+"""Tests BacktestEngine: construction, the add-component and add-data flows, _build() and run(), plus the
 strategy's chunked vectorized backtest, i.e. strategy.backtest(X) chunking the df (sequentially or over Ray).
 
-engine.build() gathers and builds the components, the component side (_gather/_build/start/stop) is
-stubbed in the build() and run() tests. In the strategy.backtest(X) tests, the per-chunk backtest (_backtest_chunk) is
+engine._build() gathers and builds the components, the component side (_gather/_build/start/stop) is
+stubbed in the _build() and run() tests. In the strategy.backtest(X) tests, the per-chunk backtest (_backtest_chunk) is
 stubbed, only the chunking is tested here.
 """
 
@@ -591,8 +591,8 @@ def calls() -> list[str]:
 
 @pytest.fixture
 def no_component_build(mocker: MockerFixture, calls: list[str]) -> Any:
-    """Stubs the component side of build(): gathering and building need data and accounts,
-    so build() and run() only exercise the engine's own flow."""
+    """Stubs the component side of _build(): gathering and building need data and accounts,
+    so _build() and run() only exercise the engine's own flow."""
     mocker.patch.object(ComponentMixin, "start")
     mocker.patch.object(ComponentMixin, "stop")
     mocker.patch.object(
@@ -605,7 +605,7 @@ def no_component_build(mocker: MockerFixture, calls: list[str]) -> Any:
         BacktestMixin,
         "_build",
         autospec=True,
-        side_effect=lambda component: calls.append(f"build {component.name}"),
+        side_effect=lambda component, **kwargs: calls.append(f"build {component.name}"),
     )
 
 
@@ -628,7 +628,7 @@ class TestBuild:
             side_effect=lambda: calls.append("assert unique names"),
         )
 
-        engine.build()
+        engine._build()
 
         assert calls == ["gather alpha", "assert unique names", "build alpha"]
 
@@ -638,7 +638,7 @@ class TestBuild:
         strategy = engine.add_strategy(MyStrategy(), "1d", name="alpha")
         start = mocker.spy(strategy, "start")
 
-        engine.build()
+        engine._build()
 
         assert not engine.is_running()
         start.assert_not_called()
@@ -646,8 +646,8 @@ class TestBuild:
     def test_second_build_is_a_no_op(self, engine: BacktestEngine, calls: list[str]):
         engine.add_strategy(MyStrategy(), "1d", name="alpha")
 
-        engine.build()
-        engine.build()
+        engine._build()
+        engine._build()
 
         assert calls == ["gather alpha", "build alpha"]
 
@@ -658,16 +658,16 @@ class TestBuild:
         no_component_build.side_effect = RuntimeError("build failed")
 
         with pytest.raises(RuntimeError, match="build failed"):
-            engine.build()
+            engine._build()
 
         no_component_build.side_effect = None
-        engine.build()
+        engine._build()
         assert no_component_build.call_count == 2
 
     def test_use_split_before_build_is_rejected(self, engine: BacktestEngine):
         engine.add_strategy(MyStrategy(), "1d", name="alpha")
 
-        with pytest.raises(RuntimeError, match=r"call engine.build\(\) first"):
+        with pytest.raises(RuntimeError, match=r"call engine.run\(\) first"):
             engine.use_split("train")
 
 
@@ -697,7 +697,7 @@ class TestRun:
     ):
         engine.add_strategy(MyStrategy(), "1d", name="alpha")
 
-        engine.build()
+        engine._build()
         engine.run()
 
         assert calls == ["gather alpha", "build alpha"]
