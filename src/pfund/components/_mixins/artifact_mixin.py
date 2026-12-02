@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import DatasetArtifactMetadata
     from pfund.components._mixins.component_mixin import ComponentMixin
+    from pfund.typing import Component
 
 import hashlib
 from functools import cached_property
 from pathlib import Path
 
 from pfund_kit.utils.json import stable_dumps
+
+from pfund.enums import ArtifactType
 
 
 def _normalize_source(source: str) -> str:
@@ -138,6 +141,90 @@ class ArtifactMixin:
             "component_sha256": self._component_sha256,
             "source_sha256": self._source_sha256,
             "data_sha256": self._data_sha256,
+        }
+
+    def get_artifact_location(
+        self, artifact_type: ArtifactType | str, checkpoint_step: int | None = None
+    ) -> Path:
+        """Where the component's artifact is stored, also callable through ActorProxy.
+
+        Its file for a bytes artifact (source, model, checkpoint), its datalake's dir for the data artifact.
+        The model, checkpoint and data artifacts are of the current data selection, source.py of the run.
+
+        Args:
+            checkpoint_step: the checkpoint's step, only for artifact_type='checkpoint'.
+        """
+        component = cast("ComponentMixin", self)
+        artifact_type = ArtifactType(artifact_type.lower())
+        if artifact_type == ArtifactType.data:
+            return Path(component.store.datalake.base_path)
+        return component._feed.resolve_artifact_path(
+            cast("Component", self), artifact_type, checkpoint_step=checkpoint_step
+        )
+
+    def get_artifact_spec(
+        self, artifact_type: ArtifactType | str, checkpoint_step: int | None = None
+    ) -> dict[str, Any]:
+        """What to log for the artifact to an mtflow run, the kwargs of MTFlowRun.log_artifact(), also callable through ActorProxy.
+
+        Named e.g. "models.lgbm.model", referenced by its path, see get_artifact_location().
+        Its digest is the artifact's stamp, so it gets a new version exactly when pfund would consider it stale.
+        The source artifact carries the component's metadata.json, shown on its version's page.
+
+        Args:
+            checkpoint_step: the checkpoint's step, only for artifact_type='checkpoint'.
+        """
+        import inspect
+
+        component = cast("ComponentMixin", self)
+        artifact_type = ArtifactType(artifact_type.lower())
+        stamp = self.get_artifact_stamp()
+        metadata = None
+        if artifact_type == ArtifactType.source:
+            # source.py and metadata.json are per run, not per data selection
+            del stamp["data_sha256"]
+            metadata = component._feed.load_metadata(cast("Component", self))
+        # the first line of the user's class docstring, the class stored by BacktestMixin._adopt() in backtesting;
+        # not of a pfund class used as is, e.g. pf.SKLearnModel(LinearRegression())
+        source_class: type = getattr(type(self), "__wrapped__", type(self))
+        is_user_class = source_class.__module__.split(".")[0] != "pfund"
+        docstring = (
+            inspect.cleandoc(source_class.__doc__ or "") if is_user_class else ""
+        )
+        return {
+            "name": f"{component.component_type.to_plural()}.{component.name}.{artifact_type}",
+            "type": str(artifact_type),
+            "path": self.get_artifact_location(artifact_type, checkpoint_step),
+            "description": docstring.split("\n", 1)[0],
+            "metadata": metadata,
+            "digest": hashlib.sha256(stable_dumps(stamp).encode()).hexdigest(),
+        }
+
+    def get_artifact_producer(
+        self,
+        artifact_type: ArtifactType | str,
+        artifact_path: str | Path,
+        checkpoint_step: int | None = None,
+    ) -> dict[str, str]:
+        """Who wrote the bytes artifact file at `artifact_path` (e.g. a model of another run), also callable through ActorProxy.
+
+        Its name in an mtflow run and the run that wrote it, read from the file's location, e.g.
+        {"name": "models.lgbm.model", "env": "BACKTEST", "project": "demo", "run": "run_001"}.
+
+        Args:
+            checkpoint_step: the checkpoint's step, only for artifact_type='checkpoint'.
+        """
+        component = cast("ComponentMixin", self)
+        artifact_type = ArtifactType(artifact_type.lower())
+        key = component._feed.resolve_artifact_key(
+            cast("Component", self),
+            artifact_type,
+            artifact_path,
+            checkpoint_step=checkpoint_step,
+        )
+        return {
+            "name": f"{key.name['component_type']}.{key.name['component_name']}.{artifact_type}",
+            **key.namespace,  # env, project, run
         }
 
     def _get_stale_reason(self, metadata: DatasetArtifactMetadata | None) -> str | None:

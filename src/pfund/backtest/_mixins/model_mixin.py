@@ -80,6 +80,7 @@ class BacktestModelMixin(BacktestMixin):
     def load(self, artifact_path: str | Path | None = None) -> None:
         """Loads the saved model, see BaseModel.load(), and warns if the split in use overlaps what it was trained on."""
         cast("BaseModel", super()).load(artifact_path)
+        self._use_artifact(ArtifactType.model, artifact_path)
         self._warn_if_in_sample(self.context._active_split)
 
     @override
@@ -157,6 +158,7 @@ class BacktestModelMixin(BacktestMixin):
         self._trained_on = self._get_trained_on()
         model = cast("BaseModel", self)
         self._feed.save_artifact(model, ArtifactType.model, artifact=model._encode())
+        self._log_artifact(ArtifactType.model)
 
     def _is_untrained_since_load(self, artifact: bytes) -> bool:
         """Whether the model's weights (`artifact`, its _encode()) are the loaded model's or checkpoint's, i.e. not trained since."""
@@ -265,6 +267,7 @@ class BacktestModelMixin(BacktestMixin):
             artifact_path=artifact_path,
             include_metadata=True,
         )
+        self._use_artifact(ArtifactType.checkpoint, artifact_path, checkpoint_step=step)
         if not isinstance(data, bytes):
             raise TypeError(
                 f"checkpoint for '{self.name}' at step {step} returned "
@@ -312,3 +315,4 @@ class BacktestModelMixin(BacktestMixin):
             # _encode_checkpoint is optional, defined only by models that support checkpoints (e.g. PyTorchModel)
             artifact=cast("Any", self)._encode_checkpoint(checkpoint),
         )
+        self._log_artifact(ArtifactType.checkpoint, checkpoint_step=step)

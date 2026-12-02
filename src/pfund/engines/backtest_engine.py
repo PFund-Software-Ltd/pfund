@@ -179,6 +179,12 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         )
 
     @override
+    def _set_mtflow_run(self, run: MTFlowRun | None) -> None:
+        super()._set_mtflow_run(run)
+        # the components reach the run through the context, e.g. to log a model when it's saved
+        self.context.set_mtflow_run(run)
+
+    @override
     def _create_mtflow_run_metadata(self) -> dict[str, Any]:
         """Summarizes the backtestee, not the dummy strategy hosting a model/feature, and adds the backtest mode."""
         backtestee = self._backtestee
@@ -368,8 +374,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
                 strategy.backtest(strategy.X)
         """
         if self.backtest_mode == BacktestMode.VECTORIZED:
-            if run is not None:
-                self._use_mtflow_run(run)
+            self._set_mtflow_run(run)
             self._build()
             self._logger.warning(
                 f"{self.env} {self.name} has finished building the components (data_range=({self._context.data_start}, {self._context.data_end}))",

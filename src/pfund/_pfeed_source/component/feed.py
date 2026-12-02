@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, overload
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pfeed.io.base_io import BaseIO
+    from pfeed.io.base_io import BaseIO, DatasetKey
     from pfeed.io.blob_io import BlobIO
 
     from pfund._pfeed_source.component.data_handler import (
@@ -177,6 +177,47 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
             artifact.collect() if isinstance(artifact, pl.LazyFrame) else artifact
         )
 
+    def resolve_artifact_path(
+        self,
+        component: Component,
+        artifact_type: ArtifactType | str,
+        *,
+        checkpoint_step: int | None = None,
+    ) -> Path:
+        """The file of the component's bytes artifact (source, model, checkpoint) of its current data selection.
+
+        Used by the component only, see ArtifactMixin.get_artifact_location().
+        """
+        artifact_type = ArtifactType(artifact_type.lower())
+        self._validate_inputs(component, artifact_type, checkpoint_step)
+        handler = self._create_data_handler(
+            component, artifact_type, checkpoint_step=checkpoint_step
+        )
+        return handler.resolve_artifact_path()
+
+    def resolve_artifact_key(
+        self,
+        component: Component,
+        artifact_type: ArtifactType | str,
+        artifact_path: str | Path,
+        *,
+        checkpoint_step: int | None = None,
+    ) -> DatasetKey:
+        """The key of the bytes artifact file at `artifact_path`, e.g. a model of another run, used by the component only.
+
+        Its namespace is the run that wrote it (env, project, run), its name the component (component_type, component_name),
+        see PFundComponentDataHandler._create_dataset_key_from_path().
+        """
+        artifact_type = ArtifactType(artifact_type.lower())
+        self._validate_inputs(component, artifact_type, checkpoint_step)
+        handler = self._create_data_handler(
+            component, artifact_type, checkpoint_step=checkpoint_step
+        )
+        key, _, _ = handler._create_dataset_key_from_path(
+            handler.resolve_artifact_path(artifact_path)
+        )
+        return key
+
     @overload
     def load_artifact(
         self,
@@ -311,8 +352,8 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         component: Component,
         artifact_type: ArtifactType,
         *,
-        project: str | None,
-        run: str | None,
+        project: str | None = None,
+        run: str | None = None,
         checkpoint_step: int | None,
     ) -> PFundComponentDataHandler:
         data_model = self.create_data_model(

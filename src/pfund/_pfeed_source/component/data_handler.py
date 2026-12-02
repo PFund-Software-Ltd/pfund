@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from pfund.components.models.model_base import BaseModel
     from pfund.typing import Component
 
+    type FileName = str  # an artifact's file name as stored, e.g. "model.safetensors"
+
 import datetime
 import json
 from functools import cached_property
@@ -464,7 +466,7 @@ class PFundComponentDataHandler(
 
     def _create_dataset_key_from_path(
         self, path: Path
-    ) -> tuple[DatasetKey, Partition, str]:
+    ) -> tuple[DatasetKey, Partition, FileName]:
         """The key, partition and file name of the artifact file at `path`, which may be of another run or data selection.
 
         The path's dirs are the values of the artifact's DatasetKey levels (see _create_dataset_key()),

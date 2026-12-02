@@ -403,8 +403,7 @@ class TradeEngine(
             raise RuntimeError("Engine is already running")
         try:
             # NOTE: before _build(), which stores the artifacts under the mtflow run
-            if run is not None:
-                self._use_mtflow_run(run)
+            self._set_mtflow_run(run)
             self._build()
             # NOTE: venues and loops must be up before the strategies start, on_start() may place orders
             self._setup()

@@ -29,7 +29,7 @@ from pfund.backtest._mixins.portfolio_backtest_mixin import PortfolioBacktestMix
 from pfund.backtest._mixins.product_backtest_mixin import ProductBacktestMixin
 from pfund.backtest.cv.indexing import SplittableData, take_rows
 from pfund.components._mixins.component_mixin import ComponentMixin
-from pfund.enums import BacktestMode
+from pfund.enums import ArtifactType, BacktestMode
 from pfund.errors import StaleArtifactError
 from pfund.signals import Signals
 
@@ -385,6 +385,47 @@ class BacktestMixin(ComponentMixin):
         trading_df = pl.concat([self.X, signals_df], how="horizontal")
         self.store.set_df(trading_df)
 
+    @override
+    def save_df(self) -> None:
+        """Saves the trading df as the data artifact, see DataFrameMixin.save_df(), and logs it to the mtflow run."""
+        super().save_df()
+        self._log_artifact(ArtifactType.data)
+
+    def _log_artifact(
+        self, artifact_type: ArtifactType, checkpoint_step: int | None = None
+    ) -> None:
+        """Logs the artifact just written to the engine's mtflow run, see get_artifact_spec().
+
+        A no-op without an mtflow run, e.g. in a Ray chunk worker, see BacktestEngineContext.mtflow_run.
+        """
+        if (run := self.context.mtflow_run) is not None:
+            run.log_artifact(**self.get_artifact_spec(artifact_type, checkpoint_step))
+
+    def _use_artifact(
+        self,
+        artifact_type: ArtifactType,
+        artifact_path: str | Path | None,
+        checkpoint_step: int | None = None,
+    ) -> None:
+        """Links the engine's mtflow run to the run that logged the bytes artifact loaded from `artifact_path`,
+        e.g. a model trained in run_001, see get_artifact_producer() and MTFlowRun.use_artifact().
+
+        A no-op without an mtflow run or artifact_path, or if the file is of another env or project, or of this run.
+        """
+        run = self.context.mtflow_run
+        if run is None or artifact_path is None:
+            return
+        producer = self.get_artifact_producer(
+            artifact_type, artifact_path, checkpoint_step
+        )
+        # a run is only linked to another run of its own env and project, see MTFlowRun.use_artifact()
+        is_other_run_of_project = (
+            producer["env"],
+            producer["project"],
+        ) == (str(run.env), run.project) and producer["run"] != run.name
+        if is_other_run_of_project:
+            run.use_artifact(producer["name"], producer["run"])
+
     def _compute_signals_on_the_fly(self, reason: str):
         """Computes the trading df of a child whose persisted one can't be reused, and persists it.
 
@@ -444,4 +485,8 @@ class BacktestMixin(ComponentMixin):
             component._build(project=project, run=run)
             self._is_built = True
         else:
-            return super()._build(project=project, run=run)
+            # a shared component is built once, its source logged once
+            if not self._is_built:
+                super()._build(project=project, run=run)
+                # the build has written source.py and metadata.json
+                self._log_artifact(ArtifactType.source)

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from mtflow.tracking.run import MTFlowRun
+
     from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart
     from pfund.backtest.cv.recipe import DatasetSplitsInput
     from pfund.engines.base_engine import DataRangeDict
@@ -73,6 +75,23 @@ class BacktestEngineContext(BaseEngineContext[BacktestEngineSettings]):
             recipe, data_start=self.data_start, data_end=self.data_end
         )
         self._active_split: tuple[SplitPart, FoldNum | None] | None = None
+        # the mtflow run the backtest is tracked in, set by the engine's run(run=...), None without mtflow
+        self._mtflow_run: MTFlowRun | None = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        # NOTE: the mtflow run holds its client, which can't be pickled, e.g. ray.put(strategy) in chunked backtesting,
+        # so a chunk worker never logs to mtflow, only the main process does
+        state = self.__dict__.copy()
+        state["_mtflow_run"] = None
+        return state
+
+    def set_mtflow_run(self, run: MTFlowRun | None) -> None:
+        self._mtflow_run = run
+
+    @property
+    def mtflow_run(self) -> MTFlowRun | None:
+        """The mtflow run the backtest is tracked in, None without mtflow or in a Ray worker."""
+        return self._mtflow_run
 
     def set_active_split(self, split: tuple[SplitPart, FoldNum | None] | None):
         self._active_split = split

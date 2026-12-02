@@ -63,7 +63,7 @@ class BaseEngine[
         self._logger: ColoredLogger = cast("ColoredLogger", logging.getLogger("pfund"))
         self._is_running = False
         self._is_built = False
-        # set by run(run=...), see _use_mtflow_run()
+        # set by run(run=...), see _set_mtflow_run()
         self._mtflow_run: MTFlowRun | None = None
         self._strategies: dict[
             ComponentName, BaseStrategy | ActorProxy[BaseStrategy]
@@ -287,19 +287,20 @@ class BaseEngine[
     def get_strategy(self, name: str) -> BaseStrategy | ActorProxy[BaseStrategy]:
         return self._strategies[name]
 
-    def _use_mtflow_run(self, run: MTFlowRun) -> None:
-        import mtflow
+    def _set_mtflow_run(self, run: MTFlowRun | None) -> None:
+        """Sets the run of this engine.run(), None without mtflow, so a re-run never keeps the previous one."""
+        if run is not None:
+            import mtflow
 
-        if run.env != self.env:
-            raise RuntimeError(f"MTFlowRun had a different env {run.env}")
-        mtflow.configure(data_path=self.context.config.data_path)
+            if run.env != self.env:
+                raise RuntimeError(f"MTFlowRun had a different env {run.env}")
+            mtflow.configure(data_path=self.context.config.data_path)
         self._mtflow_run = run
 
     def run(self, *, run: MTFlowRun | None = None):
         if self.is_running():
             raise RuntimeError("Engine is already running")
-        if run is not None:
-            self._use_mtflow_run(run)
+        self._set_mtflow_run(run)
         self._logger.warning(
             f"{self.env} {self.name} is running (data_range=({self._context.data_start}, {self._context.data_end}))",
             style=_ENV_COLORS[self.env],
