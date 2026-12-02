@@ -3,9 +3,9 @@ authors = ["softwareentrepreneer <softwareentrepreneer+pfund@gmail.com>"]
 channels = ["conda-forge"]
 name = "pfund"
 # macos = min version of macOS required by torch>=2.12.0
-platforms = [{ platform = "osx-arm64", macos = "14.0" }, "linux-aarch64", "linux-64", "win-64"]
+platforms = [{ subdir = "osx-arm64", macos = "14.0" }, "linux-aarch64", "linux-64", "win-64"]
 # NOTE: should match with setup-pixi in ci.yml
-requires-pixi = ">=0.84.1"
+requires-pixi = ">=0.85.0"
 # FIXME: set it back to "14 days" when the package is stable
 exclude-newer = "0d"
 
@@ -73,8 +73,8 @@ pfund-bybit = { version = ">=0.0.4", extras = ["data"] }
 
 [feature.dev.pypi-dependencies]
 pfund = { path = ".", editable = true }
-afterpython = { version = ">=0.5.3", extras = ["marimo"] }
-vectorbt = { version = ">=1.2.1", env-markers = "python_version < '3.15'" }
+afterpython = { version = ">=0.5.5", extras = ["marimo"] }
+vectorbt = { version = ">=1.2.2", env-markers = "python_version < '3.15'" }
 # TEMP
 pfeed = { path = "../pfeed", editable = true }
 mtflow = { path = "../mtflow", editable = true }
@@ -91,7 +91,7 @@ python-graphviz = ">=0.21"
 [feature.test.pypi-dependencies]
 pfund = { path = ".", editable = true }
 pandas = ">=3.1.1"
-vectorbt = { version = ">=1.2.1", env-markers = "python_version < '3.15'" }
+vectorbt = { version = ">=1.2.2", env-markers = "python_version < '3.15'" }
 pytest = ">=9.2.0"
 pytest-mock = ">=3.17.0"
 pytest-xdist = ">=3.8.0"
@@ -123,7 +123,7 @@ platforms = ["win-64"]
 POLARS_SKIP_CPU_CHECK = "1"
 
 [feature.windows-vm.pypi-dependencies]
-polars = { version = ">=2.1.0", extras = ["rtcompat"] }
+polars = { version = ">=2.2.0", extras = ["rtcompat"] }
 
 [feature.windows-vm.tasks]
 # test-vm = ...
