@@ -627,6 +627,10 @@ class ComponentBaseMixin:
     def get_resolution(self) -> Resolution:
         return self.resolution
 
+    @ray_method
+    def get_params(self) -> dict[str, Any]:
+        return self.params
+
     def _get_default_name(self):
         return self.__class__.__name__
 
