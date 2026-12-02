@@ -386,5 +386,5 @@ class BaseEngine[
         return {
             "products": sorted(component.get_products()),
             "resolution": repr(component.get_resolution()),
-            "params": component.get_params(),
+            "params": component.get_component_params(),
         }
