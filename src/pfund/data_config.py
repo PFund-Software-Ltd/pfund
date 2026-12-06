@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 import functools
 
 from pfeed.io.base_io import BaseIO
-from pfund_blocks.datas.bar_data import BarData, parse_shift
+from pfund_blocks.datas.bar_data import BarData
 from pfund_blocks.resolution import Resolution
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
@@ -35,7 +35,7 @@ def get_default_io() -> TableIO:
 class DataConfig(BaseModel):
     """User settings for the market data added by add_data().
 
-    The data mechanics (resampling, shifting, closing bars) live in pfund_blocks' MarketData,
+    The data mechanics (resampling, closing bars) live in pfund_blocks' MarketData,
     this config only decides how they are used and where the data comes from.
     """
 
@@ -88,10 +88,6 @@ class DataConfig(BaseModel):
         default=True,
         description='resamples every resolution the venue does not support from a supported one, e.g. "6m" from "3m". Resolutions already in "resample" are left as they are.',
     )
-    shift: dict[Resolution | str, str] = Field(
-        default_factory=dict,
-        description='a duration that moves the bars forward, e.g. {"1h": "30m"} means the hour bar is 00:30-01:30. See get_bar_window() in pfund_blocks.',
-    )
 
     # when bars are delivered
     push_incomplete_bar: bool = Field(
@@ -103,8 +99,6 @@ class DataConfig(BaseModel):
         description="""
             skip the first bar due to incomplete data.
             In live trading, the first bar is very likely incomplete due to resampling
-            In backtesting, the first bar might be incomplete due to shifting
-            e.g. hourly bar shifts 30 minutes, first bar is 00:00 to 00:30, which is incomplete
             If a resolution has no entry, see should_skip_first_bar().
         """,
     )
@@ -133,9 +127,7 @@ class DataConfig(BaseModel):
             return v.upper()
         return None
 
-    @field_validator(
-        "resample", "shift", "skip_first_bar", "stale_bar_timeout", mode="before"
-    )
+    @field_validator("resample", "skip_first_bar", "stale_bar_timeout", mode="before")
     @classmethod
     def validate_resolution_keys(
         cls, v: dict[Resolution | str, Any]
@@ -166,16 +158,6 @@ class DataConfig(BaseModel):
                 )
         return resample
 
-    @field_validator("shift", mode="after")
-    @classmethod
-    def validate_shift(cls, v: dict[Resolution, str]) -> dict[Resolution, str]:
-        for resolution, shift in v.items():
-            if not resolution.is_bar():
-                raise ValueError(f'{resolution=} in "shift" must be a bar resolution')
-            # raises early here instead of when the BarData is created
-            parse_shift(resolution, shift)
-        return v
-
     @field_validator("stale_bar_timeout", mode="after")
     @classmethod
     def validate_stale_bar_timeout(
@@ -194,19 +176,15 @@ class DataConfig(BaseModel):
         return v
 
     def get_resolutions(self) -> list[Resolution]:
-        """Returns the resolutions used in resample (resamplees and resamplers) and shift, without duplicates."""
+        """Returns the resolutions used in resample (resamplees and resamplers), without duplicates."""
         return list(
             dict.fromkeys(
                 [
                     *cast("list[Resolution]", list(self.resample.keys())),
                     *cast("list[Resolution]", list(self.resample.values())),
-                    *cast("list[Resolution]", list(self.shift.keys())),
                 ]
             )
         )
-
-    def get_shift(self, resolution: Resolution) -> str:
-        return self.shift.get(resolution, "")
 
     def should_skip_first_bar(self, resolution: Resolution) -> bool:
         """Returns the user's setting, otherwise skips the first bar of a resampled resolution,
@@ -247,14 +225,12 @@ class DataConfig(BaseModel):
         for resolution in data_resolutions:
             if resolution in self.resample:
                 continue
-            shift = self.get_shift(resolution)
-            # NOTE: venue's bars are not shifted, a shifted resolution must be resampled even if it is supported
-            if resolution in supported_resolutions and not shift:
+            if resolution in supported_resolutions:
                 continue
             if not resolution.is_bar():
                 raise ValueError(f"{resolution=} is not supported by {product.source}")
             # a temporary BarData only to reuse its fit check
-            bar_data = BarData(product, resolution, shift=shift)
+            bar_data = BarData(product, resolution)
             candidates = [
                 r for r in supported_resolutions if bar_data.can_resample_from(r)
             ]

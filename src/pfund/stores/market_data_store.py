@@ -174,17 +174,18 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
     ) -> MarketData:
         """
         Args:
-            config: the product's resolved data config, the data takes its settings from it (e.g. shift).
+            config: the product's resolved data config, the data takes its settings from it (e.g. data_source).
         """
         # where the data comes from, filled in with the product's trading venue in add_data() if not specified
-        assert config.data_source is not None, "data_source must be resolved in add_data()"
+        assert config.data_source is not None, (
+            "data_source must be resolved in add_data()"
+        )
         source = config.data_source
         origin = config.data_origin
         if resolution.is_bar():
             return BarData(
                 product=product,
                 resolution=resolution,
-                shift=config.get_shift(resolution),
                 source=source,
                 origin=origin,
             )

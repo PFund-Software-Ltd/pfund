@@ -19,7 +19,6 @@ from pfeed.dataflow.result import DataFlowResult, RunResult
 from pfeed.enums import DataAccessType, DataLayer
 from pfeed.errors import DataNotFoundError, MissingDatesError
 from pfeed.io.parquet_io import ParquetIO
-from pfund_blocks.datas import BarData
 from pfund_blocks.entities.products.product_base import BaseProduct
 from pfund_blocks.resolution import Resolution
 
@@ -45,19 +44,6 @@ def store(mocker: MockerFixture) -> MarketDataStore:
         Resolution("3m"),
     ]
     return MarketDataStore(databoy)
-
-
-def test_add_data_applies_shift_to_bar_data(store: MarketDataStore) -> None:
-    product = create_product()
-    store.add_data(product, resolutions=["1h"], config=DataConfig(shift={"1h": "30m"}))
-
-    data = store.get_data(product.name, "1h")
-    assert isinstance(data, BarData)
-    assert data.shift == "30m"
-    # an unshifted resolution stays unshifted
-    data_1m = store.get_data(product.name, "1m")
-    assert isinstance(data_1m, BarData)
-    assert data_1m.shift == ""
 
 
 def test_add_data_rejects_same_product_twice(store: MarketDataStore) -> None:

@@ -324,17 +324,6 @@ class TestAddDataResolutions:
         config = strategy.market_data_store.get_config(data_6m)
         assert config.resample == {Resolution("6m"): Resolution("1m")}
 
-    def test_shift_is_applied_to_the_bar_data(self, strategy: Any):
-        strategy.add_data(
-            VENUE, BTC, resolutions=["1h"], config=DataConfig(shift={"1h": "30m"})
-        )
-
-        data_1h = strategy.get_data(BTC_NAME, "1h")
-        assert isinstance(data_1h, BarData)
-        assert data_1h.shift == "30m"
-        # a shifted resolution is always resampled, the venue's bars are not shifted
-        assert data_1h.get_resampler() is strategy.get_data(BTC_NAME, "1m")
-
     def test_tick_resolution_creates_tick_data(self, strategy: Any):
         strategy.add_data(
             VENUE, BTC, resolutions=["1t"], config=DataConfig(auto_resample=False)
