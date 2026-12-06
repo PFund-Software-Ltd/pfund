@@ -66,19 +66,19 @@ class MetaFeature(ABCMeta):
                 from pfund_kit.utils.function import get_function_args_and_kwargs
 
                 init_args, _, _, _ = get_function_args_and_kwargs(original_init)
-                # assert users to include 'indicator' as the first argument in __init__() (TALibIndicator subclasses only)
+                # assert users to include 'indicator' as the first argument in __init__() (Indicator subclasses only)
                 MetaFeature._assert_required_arg(cls, init_args)
 
     @staticmethod
     def _get_required_arg(component_class: type) -> Literal["indicator", ""]:
-        # plain features require no first arg; TALibIndicator subclasses must lead with
-        # `indicator` since the init wrapper feeds the same args to TALibIndicator.__init__
+        # plain features require no first arg; Indicator subclasses must lead with
+        # `indicator` since the init wrapper feeds the same args to Indicator.__init__
         try:
-            from pfund.components.features.feature_talib import TALibIndicator
+            from pfund.components.features.feature_talib import Indicator
         except ImportError:
-            # talib not installed -> no TALibIndicator subclasses can exist
+            # talib not installed -> no Indicator subclasses can exist
             return ""
-        if issubclass(component_class, TALibIndicator):
+        if issubclass(component_class, Indicator):
             return "indicator"
         return ""
 

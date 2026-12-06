@@ -15,11 +15,7 @@ if TYPE_CHECKING:
     from pfund.backtest._mixins.backtest_mixin import BacktestDataFrame
     from pfund.backtest.cv.cross_validation import WalkForward
     from pfund.components.features.feature_base import BaseFeature as Feature
-    from pfund.components.features.feature_talib import (
-        TALibIndicator,
-        TALibIndicator as Indicator,
-        TALibIndicator as TalibIndicator,
-    )
+    from pfund.components.features.feature_talib import Indicator
     from pfund.components.models.model_base import BaseModel as Model
     from pfund.components.models.pytorch_model import (
         PyTorchModel,
@@ -107,10 +103,10 @@ def __getattr__(name: str):
         from pfund.components.models.sklearn_model import SKLearnModel
 
         return SKLearnModel
-    elif name in ("TALibIndicator", "TalibIndicator", "Indicator"):
-        from pfund.components.features.feature_talib import TALibIndicator
+    elif name == "Indicator":
+        from pfund.components.features.feature_talib import Indicator
 
-        return TALibIndicator
+        return Indicator
     # ***TRADING VENUES***
     elif name == "Bybit":
         return _import_official_venue("pfund_bybit", "Bybit")
@@ -161,8 +157,6 @@ __all__ = (  # noqa: RUF022
     "SKLearnModel",
     "SklearnModel",
     "Indicator",
-    "TalibIndicator",
-    "TALibIndicator",
 )
 
 

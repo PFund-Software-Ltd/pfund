@@ -11,16 +11,15 @@ if TYPE_CHECKING:
 import polars as pl
 import talib
 from talib import abstract as talib_abstract
-from talib._ta_lib import Function as TALibFunction
+from talib._ta_lib import Function as TALibFunction  # ty: ignore[missing-module-member]
 
 from pfund.components.features.feature_base import BaseFeature
 
 
-class TALibIndicator(BaseFeature):
+class Indicator(BaseFeature):
     def __init__(
         self,
         indicator: TALibFunction | Callable[..., Any],
-        *args: Any,
         **kwargs: Any,
     ):
         """
@@ -28,68 +27,120 @@ class TALibIndicator(BaseFeature):
             indicator:
                 A function from either the TA-Lib function or abstract API, e.g.
                 ``talib.SMA`` or ``talib.abstract.SMA``.
+            **kwargs: TA-Lib inputs and params, kwargs only (no positional args),
+                so one config has one signature (stamp), see get_talib_kwargs().
         """
-        if not isinstance(indicator, TALibFunction):
-            indicator_name = getattr(indicator, "__name__", None)
-            if (
-                not indicator_name
-                or getattr(talib, indicator_name, None) is not indicator
-            ):
-                raise ValueError(
-                    "indicator must be a TA-Lib function from talib or talib.abstract; e.g. talib.SMA or talib.abstract.SMA"
-                )
-            try:
-                indicator = talib_abstract.Function(indicator_name)
-                assert isinstance(indicator, TALibFunction)
-            except Exception as exc:
-                raise ValueError(
-                    f"failed to convert talib.{indicator_name} to an abstract function"
-                ) from exc
+        indicator: TALibFunction = self._to_talib_function(indicator)
         self.indicator: TALibFunction = indicator
-        super().__init__(indicator, *args, **kwargs)
-        # NOTE: warned in _hydrate(), the logger is only set during hydration
-        self._default_params: dict[str, Any] = {
-            k: v
-            for k, v in self.get_indicator_params().items()
-            if k not in self.__pfund_kwargs__
-        }
-        default_params = self._default_params
-        timeperiod = self.__pfund_kwargs__.get(
-            "timeperiod", None
-        ) or default_params.get("timeperiod", None)
-        if timeperiod:
-            self.config["lookback_period"] = int(timeperiod)
+        super().__init__(indicator, **kwargs)
+
+    @staticmethod
+    def _to_talib_function(
+        indicator: TALibFunction | Callable[..., Any],
+    ) -> TALibFunction:
+        """Validates that indicator is a TA-Lib function and returns it as an abstract function.
+
+        Args:
+            indicator: ``talib.SMA`` (converted) or ``talib.abstract.SMA`` (returned as is).
+
+        Raises:
+            ValueError: if indicator is not a TA-Lib function, or fails to convert.
+        """
+        if isinstance(indicator, TALibFunction):
+            return indicator
+        indicator_name = getattr(indicator, "__name__", None)
+        if not indicator_name or getattr(talib, indicator_name, None) is not indicator:
+            raise ValueError(
+                "indicator must be a TA-Lib function from talib or talib.abstract; e.g. talib.SMA or talib.abstract.SMA"
+            )
+        try:
+            talib_function = talib_abstract.Function(indicator_name)  # ty: ignore[missing-attribute]
+            assert isinstance(talib_function, TALibFunction)
+        except Exception as exc:
+            raise ValueError(
+                f"failed to convert talib.{indicator_name} to an abstract function"
+            ) from exc
+        return talib_function
 
     def _hydrate(self, *args: Any, **kwargs: Any) -> None:
         super()._hydrate(*args, **kwargs)
-        if self._default_params:
+        self._sync_timeperiod_with_lookback_period()
+        # NOTE: warned here, the logger is only set during hydration
+        if default_kwargs := {
+            k: v
+            for k, v in self.get_talib_kwargs().items()
+            if k not in self.__pfund_kwargs__
+        }:
             self.logger.warning(
-                f"talib indicator {self.name} is using default parameters {self._default_params}"
+                f"talib indicator {self.name} is using default kwargs {default_kwargs}"
             )
 
-    def _get_default_name(self) -> str:
-        return self.get_indicator_name() or super()._get_default_name()
+    def _sync_timeperiod_with_lookback_period(self) -> None:
+        """Keeps TA-Lib's timeperiod and config's lookback_period the same.
 
-    def get_indicator_info(self):
+        If only one of them is set, the other is filled in from it;
+        if both are set, they must match; if neither is set, TA-Lib's default timeperiod is used.
+        """
+        if "timeperiod" not in self.get_talib_params():
+            return
+        timeperiod = self.__pfund_kwargs__.get("timeperiod")
+        lookback_period = self.config["lookback_period"]
+        if lookback_period is None:
+            if timeperiod is None:
+                timeperiod = self.get_talib_params()["timeperiod"]
+            self.config["lookback_period"] = int(timeperiod)
+        elif timeperiod is None:
+            self.__pfund_kwargs__["timeperiod"] = lookback_period
+        elif int(timeperiod) != lookback_period:
+            raise ValueError(
+                f"talib indicator {self.name} has timeperiod={timeperiod} "
+                + f"but config lookback_period={lookback_period}, they must be the same; "
+                + "set only one of them and the other will follow"
+            )
+
+    def set_signal_cols(self, signal_cols: list[str]) -> None:
+        """Sets the signal columns, which must fit the TA-Lib function's outputs.
+
+        A single output (TA-Lib's generic 'real' or 'integer') can be given any one name;
+        multiple outputs (e.g. MACD's) must keep TA-Lib's output names.
+        """
+        output_names: list[str] = self.get_talib_info()["output_names"]
+        talib_name = self.get_talib_name()
+        is_single_output = len(output_names) == 1
+        if is_single_output and len(signal_cols) != 1:
+            raise ValueError(
+                f"TA-Lib {talib_name} has a single output, expected 1 signal column, got {signal_cols}"
+            )
+        if not is_single_output and set(signal_cols) != set(output_names):
+            raise ValueError(
+                f"TA-Lib {talib_name} output columns can't be customized: "
+                + f"expected {output_names}, got {signal_cols}"
+            )
+        super().set_signal_cols(signal_cols)
+
+    def _get_default_name(self) -> str:
+        return self.get_talib_name() or super()._get_default_name()
+
+    def get_talib_info(self):
         return self.indicator.info
 
-    def get_indicator_name(self):
-        return self.get_indicator_info()["name"]
+    def get_talib_name(self):
+        return self.get_talib_info()["name"]
 
-    def get_indicator_params(self):
-        return self.get_indicator_info()["parameters"]
+    def get_talib_params(self):
+        return self.get_talib_info()["parameters"]
+
+    def get_talib_kwargs(self) -> dict[str, Any]:
+        """Returns every kwarg the TA-Lib function accepts, with its default:
+        the input columns it reads from X (e.g. price='close') and its parameters."""
+        info = self.get_talib_info()
+        return {**info["input_names"], **info["parameters"]}
 
     def transform(
         self, X: pl.DataFrame
     ) -> FeatureValue | dict[ColumnName, FeatureValue]:
-        # NOTE: self.__pfund_args__[0] is the indicator function, so we skip it
-        inds = self.indicator(X, *self.__pfund_args__[1:], **self.__pfund_kwargs__)
+        inds = self.indicator(X, **self.__pfund_kwargs__)
         # polars in, polars out: talib returns a pl.Series or a pl.DataFrame
         if isinstance(inds, pl.Series):
             return inds
-        if self._signal_cols and set(self._signal_cols) != set(inds.columns):
-            raise ValueError(
-                "TA-Lib output columns should NOT be customized: "
-                + f"expected {inds.columns}, got {self._signal_cols}"
-            )
         return {col: inds[col] for col in inds.columns}
