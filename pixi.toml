@@ -55,7 +55,7 @@ numba = ">=0.68.1"
 [feature.optional.pypi-dependencies]
 # TODO: remove the env-markers when ray supports python 3.15
 pfeed = { version = ">=0.0.25", extras = ["ray"], env-markers = "python_version < '3.15'" }
-ta-lib = ">=0.8.3"
+ta-lib = ">=0.8.4"
 joblib = ">=1.6.0"
 scikit-learn = ">=1.9.1"
 torch = ">=2.15.0"
