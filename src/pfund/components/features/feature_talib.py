@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+
+from collections.abc import Callable
 
 if TYPE_CHECKING:
     from pfund.components.features.feature_base import FeatureValue

@@ -195,9 +195,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 )
             signals = Signals()
             for i, col in enumerate(signal_cols):
-                values = pred[..., i]
-                # NOTE: list() converts 2D+ array into per-row sub-arrays, needed because pandas rejects >1D per-column arrays
-                signals[col] = list(values) if values.ndim > 1 else values
+                signals[col] = pred[..., i]
         return signals
 
     @override
