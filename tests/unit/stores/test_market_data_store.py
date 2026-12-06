@@ -64,12 +64,31 @@ def test_add_data_shares_one_resolved_config_per_product(
     config = DataConfig()
     datas = store.add_data(product, resolutions=["6m"], config=config)
 
-    # 6m isn't streamed, so it's auto-resampled from the coarsest fitting streamed resolution
     resolved = store.get_config(datas[0])
-    assert resolved.resample == {Resolution("6m"): Resolution("3m")}
     assert all(store.get_config(data) is resolved for data in store.get_datas())
-    # the user's config is not mutated
-    assert config.resample == {}
+    # 6m isn't streamed, but it is resampled by pfeed, not added to resample
+    assert resolved.resample == {}
+    # the user's config is not mutated when data_source is filled in
+    assert config.data_source is None
+    assert resolved.data_source == product.source
+
+
+def test_add_data_adds_resamplees_but_not_their_resamplers(
+    store: MarketDataStore,
+) -> None:
+    product = create_product()
+    store.add_data(product, config=DataConfig(resample={"1h": "3m"}))
+
+    # 3m is only pfeed's source data for 1h
+    assert store.get_data(product.name, "1h") is not None
+    assert store.get_data(product.name, "3m") is None
+
+
+def test_add_data_rejects_an_unsupported_tick_resolution(
+    store: MarketDataStore,
+) -> None:
+    with pytest.raises(ValueError, match="is not supported by"):
+        store.add_data(create_product(), resolutions=["1t"])
 
 
 def test_add_data_allows_different_products(store: MarketDataStore) -> None:

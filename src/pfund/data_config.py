@@ -4,12 +4,10 @@ from typing import TYPE_CHECKING, Annotated, Any, ClassVar, cast
 
 if TYPE_CHECKING:
     from pfeed.io.table_io import TableIO
-    from pfund_blocks.entities.products.product_base import BaseProduct
 
 import functools
 
 from pfeed.io.base_io import BaseIO
-from pfund_blocks.datas.bar_data import BarData
 from pfund_blocks.resolution import Resolution
 from pydantic import BaseModel, ConfigDict, Field, field_serializer, field_validator
 
@@ -35,7 +33,7 @@ def get_default_io() -> TableIO:
 class DataConfig(BaseModel):
     """User settings for the market data added by add_data().
 
-    The data mechanics (resampling, closing bars) live in pfund_blocks' MarketData,
+    The data mechanics (closing bars) live in pfund_blocks' MarketData and resampling is done by pfeed,
     this config only decides how they are used and where the data comes from.
     """
 
@@ -82,11 +80,7 @@ class DataConfig(BaseModel):
         Annotated[Resolution | str, "ResamplerResolution"],
     ] = Field(
         default_factory=dict,
-        description='key is the resolution to resample to (resamplee), value is the resolution to resample from (resampler), e.g. {"1h": "1m"} means 1 hour bar is resampled by 1 minute bar. Validated when the data is bound, see BarData.bind_resampler().',
-    )
-    auto_resample: bool = Field(
-        default=True,
-        description='resamples every resolution the venue does not support from a supported one, e.g. "6m" from "3m". Resolutions already in "resample" are left as they are.',
+        description='key is the resolution to resample to (resamplee), value is the resolution to resample from (resampler), e.g. {"1h": "1m"} means 1 hour bar is resampled by 1 minute bar. Resampling is done by pfeed, passed as resample_from to its stream(). A resolution not in it is resampled by pfeed from the coarsest supported one that fits if the venue does not support it.',
     )
 
     # when bars are delivered
@@ -94,12 +88,11 @@ class DataConfig(BaseModel):
         default=False,
         description="deliver a bar on every update, instead of only when it is closed.",
     )
-    skip_first_bar: dict[Resolution | str, bool] = Field(
-        default_factory=dict,
+    skip_first_bar: bool = Field(
+        default=False,
         description="""
-            skip the first bar due to incomplete data.
-            In live trading, the first bar is very likely incomplete due to resampling
-            If a resolution has no entry, see should_skip_first_bar().
+            don't deliver the first bar of every resolution, e.g. because it may be incomplete:
+            a bar resampled by pfeed (e.g. 1m bars from ticks) is missing the data before the stream started.
         """,
     )
     stale_bar_timeout: dict[
@@ -127,7 +120,7 @@ class DataConfig(BaseModel):
             return v.upper()
         return None
 
-    @field_validator("resample", "skip_first_bar", "stale_bar_timeout", mode="before")
+    @field_validator("resample", "stale_bar_timeout", mode="before")
     @classmethod
     def validate_resolution_keys(
         cls, v: dict[Resolution | str, Any]
@@ -151,7 +144,7 @@ class DataConfig(BaseModel):
                 raise ValueError(
                     f'{resampler=} in "resample" cannot be a quote resolution'
                 )
-            # raises early here instead of when the data is bound, see BarData.bind_resampler()
+            # raises early here instead of when pfeed streams the data
             if not resampler > resamplee:
                 raise ValueError(
                     f'{resampler=} in "resample" must be finer than {resamplee=}'
@@ -176,70 +169,11 @@ class DataConfig(BaseModel):
         return v
 
     def get_resolutions(self) -> list[Resolution]:
-        """Returns the resolutions used in resample (resamplees and resamplers), without duplicates."""
-        return list(
-            dict.fromkeys(
-                [
-                    *cast("list[Resolution]", list(self.resample.keys())),
-                    *cast("list[Resolution]", list(self.resample.values())),
-                ]
-            )
-        )
-
-    def should_skip_first_bar(self, resolution: Resolution) -> bool:
-        """Returns the user's setting, otherwise skips the first bar of a resampled resolution,
-        since it is very likely incomplete.
-        """
-        if resolution in self.skip_first_bar:
-            return self.skip_first_bar[resolution]
-        is_resamplee = resolution in self.resample
-        return is_resamplee
+        """Returns the resolutions to resample to (resamplees), the resamplers are only pfeed's source data."""
+        return cast("list[Resolution]", list(self.resample.keys()))
 
     def get_stale_bar_timeout(self, resolution: Resolution) -> float:
         """Returns the user's setting, otherwise a fraction of the bar's duration, see DEFAULT_STALE_BAR_TIMEOUT_RATIO."""
         if resolution in self.stale_bar_timeout:
             return self.stale_bar_timeout[resolution]
         return resolution.to_seconds() * DEFAULT_STALE_BAR_TIMEOUT_RATIO
-
-    def resolve_resample(
-        self,
-        product: BaseProduct,
-        data_resolutions: list[Resolution],
-        supported_resolutions: list[Resolution],
-    ) -> DataConfig:
-        """Resamples every resolution the venue doesn't support from the coarsest supported one that fits in its bars.
-
-        Resolutions already in resample are left as they are.
-
-        Args:
-            product: the product of the data.
-            data_resolutions: all the resolutions of the product's data.
-            supported_resolutions: the resolutions the venue can stream.
-
-        Returns:
-            self if nothing is auto-resampled, otherwise a copy with the auto-resampled resolutions added to resample.
-        """
-        if not self.auto_resample:
-            return self
-        resample: dict[Resolution, Resolution] = {}
-        for resolution in data_resolutions:
-            if resolution in self.resample:
-                continue
-            if resolution in supported_resolutions:
-                continue
-            if not resolution.is_bar():
-                raise ValueError(f"{resolution=} is not supported by {product.source}")
-            # a temporary BarData only to reuse its fit check
-            bar_data = BarData(product, resolution)
-            candidates = [
-                r for r in supported_resolutions if bar_data.can_resample_from(r)
-            ]
-            if not candidates:
-                raise ValueError(
-                    f"{resolution=} can't be resampled from any resolution supported by {product.source}: {supported_resolutions}"
-                )
-            # coarsest first, it gives the same bars with fewer updates
-            resample[resolution] = min(candidates)
-        if not resample:
-            return self
-        return self.model_copy(update={"resample": {**self.resample, **resample}})

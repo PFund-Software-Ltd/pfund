@@ -4,12 +4,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal, Self, cast, override
 
 if TYPE_CHECKING:
-    from pfund_blocks.datas import BarData, BaseData
-    from pfund_blocks.entities.products.product_base import BaseProduct
+    from pfund_blocks.datas import BarData, BaseData, MarketData
     from pfund_blocks.resolution import Resolution
+    from pfund_blocks.typing import TradingVenue
 
     from pfund.backtest.cv.dataset_splits import DatasetSplits, FoldNum, SplitPart
     from pfund.components.actor_proxy import ActorProxy
+    from pfund.data_config import DataConfig
     from pfund.engines.contexts.backtest_engine_context import BacktestEngineContext
     from pfund.engines.settings.backtest_engine_settings import BacktestEngineSettings
     from pfund.typing import (
@@ -289,13 +290,6 @@ class BacktestMixin(ComponentMixin):
         }
 
     @override
-    def _get_streaming_resolutions(self, product: BaseProduct) -> list[Resolution]:
-        """Gets supported resolutions for the product based on the trading venue.
-        Overrides it in backtesting, supports only the primary resolution.
-        """
-        return [self.resolution]
-
-    @override
     def _add_component[ComponentT: Component](
         self,
         component: ComponentT | ActorProxy[ComponentT],
@@ -334,6 +328,59 @@ class BacktestMixin(ComponentMixin):
                 df_form=df_form,
             ),
         )
+
+    @override
+    def add_data(
+        self,
+        venue: TradingVenue,
+        product: str,
+        resolutions: list[Resolution | str] | None = None,
+        exchange: str = "",
+        symbol: str = "",
+        product_name: str = "",
+        config: DataConfig | None = None,
+        as_features: bool = True,
+        **product_specs: Any,
+    ) -> list[MarketData]:
+        """Same as ComponentMixin.add_data(), but drops tick and quote resolutions and ignores resample, with warnings.
+
+        Backtesting runs on bars only: tick and quote data are never loaded, and on_tick()/on_quote() are never called.
+        The stored data of each resolution is used as it is, so config.resample (e.g. build 1h bars from 1m) has no effect.
+        They are ignored instead of rejected, so the same component code still runs in live trading, where they are used.
+        """
+        from pfund_blocks.resolution import Resolution
+
+        kept_resolutions: list[Resolution | str] = []
+        tick_and_quote_resolutions: list[Resolution | str] = []
+        for resolution in resolutions or []:
+            resol = Resolution(resolution)
+            if resol.is_tick() or resol.is_quote():
+                tick_and_quote_resolutions.append(resolution)
+            else:
+                kept_resolutions.append(resolution)
+        if tick_and_quote_resolutions:
+            self.logger.warning(
+                f"{self.name}: {product} resolutions {tick_and_quote_resolutions} are ignored in backtesting, "
+                + "which only uses bar data; on_tick()/on_quote() will not be called"
+            )
+        if config is not None and config.resample:
+            self.logger.warning(
+                f"{self.name}: {product} resample={config.resample} is ignored in backtesting, "
+                + "the stored data of each resolution is used as it is"
+            )
+        return super().add_data(
+            venue,
+            product,
+            kept_resolutions,
+            exchange=exchange,
+            symbol=symbol,
+            product_name=product_name,
+            config=config,
+            as_features=as_features,
+            **product_specs,
+        )
+
+    add_market_data = add_data
 
     def _is_dummy_strategy(self) -> bool:
         from pfund.components.strategies._dummy_strategy import _DummyStrategy

@@ -132,33 +132,11 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
         )
         self._validate_resolutions(data_resolutions)
 
-        resolved_config = config.resolve_resample(
-            product,
-            data_resolutions,
-            self._component._get_streaming_resolutions(product),
-        )
-        if resolved_config.resample != config.resample:
-            self._logger.warning(
-                f"{product.name} {data_resolutions=!r} is auto-resampled from {config.resample} to {resolved_config.resample}"
-            )
-        config = resolved_config
-
-        # mutually bind data_resampler and data_resamplee
-        resample = cast("dict[Resolution, Resolution]", config.resample)
-        for resamplee_resolution, resampler_resolution in resample.items():
-            # NOTE: the resolution types are validated in DataConfig.validate_resample()
-            data_resamplee = cast(
-                "BarData", self._add_data(product, resamplee_resolution, config)
-            )
-            data_resampler = cast(
-                "TickData | BarData",
-                self._add_data(product, resampler_resolution, config),
-            )
-            # raises if the resampler can't be resampled into the resamplee
-            data_resamplee.bind_resampler(data_resampler)
-            self._logger.debug(
-                f"{product.name} resolution={resampler_resolution} is used to resample {resamplee_resolution} data"
-            )
+        # a bar resolution the venue doesn't stream is resampled by pfeed, tick/quote data can't be
+        supported_resolutions = self._component._get_streaming_resolutions(product)
+        for resolution in data_resolutions:
+            if not resolution.is_bar() and resolution not in supported_resolutions:
+                raise ValueError(f"{resolution=} is not supported by {product.source}")
 
         datas: list[MarketData] = [
             self._add_data(product, resolution, config)
@@ -221,24 +199,13 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
             extra=update["extra"],
         )
         self._databoy._deliver(data)
-        if data_resamplees := data.get_resamplees():
-            price = update.pop("price")
-            volume = update.pop("volume")
-            bar_update = update.copy()
-            bar_update["is_incremental"] = True
-            bar_update["open"] = price
-            bar_update["high"] = price
-            bar_update["low"] = price
-            bar_update["close"] = price
-            bar_update["volume"] = volume
-            for data_resamplee in data_resamplees:
-                bar_update["resolution"] = data_resamplee.resolution
-                self.update_bar(bar_update)
 
     def update_bar(self, update: Bar):
         """update bar data from streaming message
         if ready, deliver the bar data to databoy
         """
+        # TODO: use DataConfig.skip_first_bar here when this is rewritten,
+        # i.e. remember per data whether its first closed bar has been seen, and don't _deliver() it if skip_first_bar is True
 
         def _update_data(data: MarketData):
             data.on_update(
@@ -261,11 +228,6 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
         if not update["is_incremental"]:
             _update_data(data)
             self._databoy._deliver(data)
-            # NOTE: in case update['ts'] < data.end_ts but the bar is already closed
-            # pick the max value so that resamplees can use the correct ts to determine if they are closed
-            # e.g. data is 1m bar, resamplee is 15m bar
-            # without this, resamplee might not know the bar is closed when update['ts'] < data.end_ts
-            update["ts"] = max(update["ts"], data.end_ts)
         else:
             # deliver the closed bar before update() clears it for the next bar.
             # NOTE: `not data.is_closed()` guard is necessary because data could be already closed after an non-incremental update
@@ -280,14 +242,6 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
                 _update_data(data)
                 if self.get_config(data).push_incomplete_bar:
                     self._databoy._deliver(data)
-
-        # update resamplees
-        if data_resamplees := data.get_resamplees():
-            resamplee_update = update.copy()
-            resamplee_update["is_incremental"] = True
-            for data_resamplee in data_resamplees:
-                resamplee_update["resolution"] = data_resamplee.resolution
-                self.update_bar(resamplee_update)
 
     # TODO: trim data df, using sth like max_rows in component, but should be set in engine settings
     def update_df(self, data: MarketData):

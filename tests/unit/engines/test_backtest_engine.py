@@ -20,7 +20,7 @@ import datetime
 
 import polars as pl
 import pytest
-from pfund_blocks.datas import BarData, TickData
+from pfund_blocks.datas import BarData
 from pfund_blocks.enums.env import Environment
 from pfund_blocks.resolution import Resolution
 from sklearn.linear_model import LinearRegression
@@ -313,23 +313,46 @@ class TestAddDataResolutions:
         assert [data.resolution for data in datas] == [Resolution("1m")]
         assert isinstance(datas[0], BarData)
 
-    def test_unstreamed_resolution_is_auto_resampled_from_the_component_resolution(
-        self, strategy: Any
-    ):
+    def test_unstreamed_resolution_is_left_to_pfeed(self, strategy: Any):
         datas = strategy.add_data(VENUE, BTC, resolutions=["6m"])
 
         data_1m, data_6m = datas
-        assert data_6m.get_resampler() is data_1m
-        assert data_1m.get_resamplees() == [data_6m]
-        config = strategy.market_data_store.get_config(data_6m)
-        assert config.resample == {Resolution("6m"): Resolution("1m")}
-
-    def test_tick_resolution_creates_tick_data(self, strategy: Any):
-        strategy.add_data(
-            VENUE, BTC, resolutions=["1t"], config=DataConfig(auto_resample=False)
+        assert (data_1m.resolution, data_6m.resolution) == (
+            Resolution("1m"),
+            Resolution("6m"),
         )
+        config = strategy.market_data_store.get_config(data_6m)
+        assert config.resample == {}
 
-        assert isinstance(strategy.get_data(BTC_NAME, "1t"), TickData)
+    def test_tick_and_quote_resolutions_are_dropped_with_a_warning(
+        self, strategy: Any, mocker: MockerFixture
+    ):
+        warning = mocker.patch.object(strategy.logger, "warning")
+
+        datas = strategy.add_data(VENUE, BTC, resolutions=["1t", "1q", "6m"])
+
+        assert [data.resolution for data in datas] == [
+            Resolution("1m"),
+            Resolution("6m"),
+        ]
+        assert strategy.get_data(BTC_NAME, "1t") is None
+        warning.assert_called_once()
+        assert "ignored in backtesting" in warning.call_args.args[0]
+
+    def test_resample_is_ignored_with_a_warning(
+        self, strategy: Any, mocker: MockerFixture
+    ):
+        warning = mocker.patch.object(strategy.logger, "warning")
+
+        datas = strategy.add_data(VENUE, BTC, config=DataConfig(resample={"1h": "1m"}))
+
+        # the resamplee is still added, only how it is built is ignored
+        assert [data.resolution for data in datas] == [
+            Resolution("1m"),
+            Resolution("1h"),
+        ]
+        warning.assert_called_once()
+        assert "is ignored in backtesting" in warning.call_args.args[0]
 
     def test_weekly_resolution_is_rejected(self, strategy: Any):
         with pytest.raises(ValueError, match="at least daily"):
@@ -359,8 +382,8 @@ class TestAddDataOneCallPerProduct:
         store = strategy.market_data_store
         resolved = store.get_config(datas[0])
         assert all(store.get_config(data) is resolved for data in datas)
-        # the user's config is not mutated by auto-resampling
-        assert config.resample == {}
+        # the user's config is not mutated when data_source is filled in
+        assert config.data_source is None
 
 
 @pytest.mark.usefixtures("bybit")
@@ -417,10 +440,8 @@ class TestAddDataSourceAndOrigin:
             config=DataConfig(data_source="databento", data_origin="glbx"),
         )
 
-        # resamplers and resamplees come from the same source, so they can be bound
         assert all(data.source == "DATABENTO" for data in datas)
         assert all(data.origin == "glbx" for data in datas)
-        assert datas[1].get_resampler() is datas[0]
 
 
 def _dates(n: int) -> list[datetime.datetime]:

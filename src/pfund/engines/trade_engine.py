@@ -139,17 +139,21 @@ class TradeEngine(
             if data.category != DataCategory.MARKET_DATA:
                 raise NotImplementedError(f"Unhandled data type: {type(data)}")
             data = cast("MarketData", data)
-            if data.is_resamplee():
-                continue
             feed = self._data_engine.add_feed(
                 data_source=data.source,
                 data_category=data.category,
                 num_workers=config.num_stream_workers,
             )
-            # streamed data is always stored, appending needs a datalake io (e.g. not ParquetIO)
-            stream_io = (
-                config.io if isinstance(config.io, TableIO) else get_default_io()
-            )
+            if data.resolution.is_bar():
+                # bar data is stored so that the data df can be rebuilt after a restart,
+                # a bar resolution resampled by pfeed (e.g. 1m bars from ticks) is stored as the resampled bars.
+                # appending needs a datalake io (e.g. not ParquetIO)
+                stream_io = (
+                    config.io if isinstance(config.io, TableIO) else get_default_io()
+                )
+            else:
+                # tick/quote data only feeds on_tick()/on_quote(), old ones are of no use, recording them is pfeed's job
+                stream_io = None
             feed.stream(
                 product=str(data.product.basis),
                 # NOTE: VERY IMPORTANT, pfeed must build the same product name as pfund, since the name is part of the zmq channel
@@ -158,6 +162,8 @@ class TradeEngine(
                 symbol=data.product.symbol,
                 name=data.product.name,
                 resolution=repr(data.resolution),
+                # None lets pfeed pick the source of a bar resolution the venue doesn't stream
+                resample_from=config.resample.get(data.resolution),
                 data_origin=data.origin,
                 io=stream_io,
                 **self._get_pfeed_stream_kwargs(),
