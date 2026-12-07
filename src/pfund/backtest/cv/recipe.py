@@ -8,7 +8,6 @@ if TYPE_CHECKING:
     class DatasetSplitsDict(TypedDict, total=False):
         train: float
         val: float
-        dev: float
         test: float
         # cross-validation folds over everything before the test tail,
         # only combined with `test`, e.g. {"test": 0.1, "folds": WalkForward()}
@@ -16,7 +15,7 @@ if TYPE_CHECKING:
 
     # the user-facing way to say how to split the dataset, interpreted by SplitRecipe.from_input():
     # - int: 3 digits read as train/val/test weights, e.g. 721 is 70/20/10.
-    # - dict: at least 2 of train/val/test (dev aliases val), a missing third
+    # - dict: at least 2 of train/val/test, a missing third
     #   ratio takes the remainder. Or test + folds: a sealed test tail, then
     #   cross-validation folds over the rest (trainval).
     # - Holdout / CrossValidator: a method, passed through as is.
@@ -241,20 +240,16 @@ def _parse_dict(
             )
         return float(test), folds
 
-    unknown_keys = set(splits) - {"train", "val", "dev", "test"}
+    unknown_keys = set(splits) - {"train", "val", "test"}
     if unknown_keys:
         raise ValueError(
             "`dataset_splits` dict contains unsupported key(s): "
             + f"{sorted(unknown_keys)}"
         )
-    if "val" in splits and "dev" in splits:
-        raise ValueError(
-            "`dataset_splits` dict cannot provide both 'val' and its alias 'dev'"
-        )
 
     all_ratios = {
         "train": splits.get("train"),
-        "val": splits.get("val", splits.get("dev")),
+        "val": splits.get("val"),
         "test": splits.get("test"),
     }
     provided = {name: ratio for name, ratio in all_ratios.items() if ratio is not None}

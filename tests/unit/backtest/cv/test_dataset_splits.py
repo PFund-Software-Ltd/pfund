@@ -85,14 +85,6 @@ class TestDict:
         recipe = to_recipe({"train": 0.1 + 0.2, "val": 0.7})
         assert _ratios(recipe)[2] == 0.0
 
-    def test_dev_aliases_val(self):
-        recipe = to_recipe({"train": 0.7, "dev": 0.2, "test": 0.1})
-        assert _ratios(recipe) == pytest.approx((0.7, 0.2, 0.1))
-
-    def test_val_and_dev_raises(self):
-        with pytest.raises(ValueError, match="both 'val' and its alias 'dev'"):
-            to_recipe({"train": 0.7, "val": 0.2, "dev": 0.2})
-
     def test_unknown_key_raises(self):
         with pytest.raises(ValueError, match=r"unsupported key\(s\): \['valid'\]"):
             splits: Any = {"train": 0.8, "valid": 0.2}
