@@ -191,7 +191,7 @@ class BacktestModelMixin(BacktestMixin):
         part, fold = self.active_split
         if part in ("val", "test"):
             raise ValueError(
-                f"'{self.name}' is saved under engine.use_split({part!r}), "
+                f"cannot save '{self.name}' under engine.use_split({part!r}): "
                 + f"a model must not be trained on the {part} set, use 'train' or 'trainval'"
             )
         current = self._build_trained_on(part, fold)

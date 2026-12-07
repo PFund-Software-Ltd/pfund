@@ -56,8 +56,6 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         mode: BacktestMode
         | Literal["vectorized", "event_driven"] = BacktestMode.VECTORIZED,
         dataset_splits: DatasetSplitsInput | None = None,
-        # TODO:
-        # profiling: bool=False,
     ):
         """
         Args:
@@ -377,7 +375,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             self._set_mtflow_run(run)
             self._build()
             self._logger.warning(
-                f"{self.env} {self.name} has finished building the components (data_range=({self._context.data_start}, {self._context.data_end}))",
+                f"{self.env} {self.name} is running (data_range=({self._context.data_start}, {self._context.data_end}))",
                 style=_ENV_COLORS[self.env],
             )
             return None
