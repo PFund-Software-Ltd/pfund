@@ -79,6 +79,17 @@ class BacktestModelMixin(BacktestMixin):
 
     def load(self, artifact_path: str | Path | None = None) -> None:
         """Loads the saved model, see BaseModel.load(), and warns if the split in use overlaps what it was trained on."""
+        # like X (see BacktestMixin.get_df()), not during build: child models are loaded there before any split can be chosen
+        is_loading_without_split_after_built = (
+            artifact_path is None
+            and self._is_built
+            and self.context._active_split is None
+        )
+        if is_loading_without_split_after_built:
+            raise RuntimeError(
+                f"{self.name}.load() needs a dataset split, call engine.use_split() first, "
+                + "or pass model.load(artifact_path=...)"
+            )
         cast("BaseModel", super()).load(artifact_path)
         self._use_artifact(ArtifactType.model, artifact_path)
         self._warn_if_in_sample(self.context._active_split)

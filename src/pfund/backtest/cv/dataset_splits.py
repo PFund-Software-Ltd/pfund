@@ -226,9 +226,10 @@ def _cut_holdout(
     ):
         if ratio > 0 and size <= 0:
             cprint(
-                f"{name} set is EMPTY ({name} ratio {ratio:.3f} over {num_times} "
-                + "grid bars rounded to 0); use a larger `data_range`, "
-                + f"a finer split_resolution or a higher {name} ratio",
+                f"{name} set is EMPTY: the data range is split into only {num_times} bars "
+                + f"(one per split_resolution), and {ratio:.0%} of {num_times} bars rounds to 0; "
+                + f"use a larger `data_range`, a finer split_resolution or a higher {name} ratio "
+                + f"to avoid having an empty {name} set",
                 style=TextStyle.BOLD,
             )
     fold = Fold(
