@@ -267,12 +267,13 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
 
         For each registered data feed, first checks the cache for previously resampled data.
         If not cached, retrieves from pfeed's data lakehouse, optionally caching the result.
-        If data is not found and `auto_download_data` is enabled in settings, downloads it from source.
-        Missing dates in partially available data are reported as warnings but not auto-filled.
+        If any date is missing and `auto_download_data` is enabled in settings, downloads the span
+        from the first to the last missing date from source, then retrieves the full range again.
 
         Raises:
-            DataNotFoundError: If no data is found and auto-download is disabled,
-                or if the data source is paid-by-usage (auto-download of paid data is not allowed).
+            DataNotFoundError: If any date is missing and auto-download is disabled,
+                or if the data source is paid-by-usage (auto-download of paid data is not allowed),
+                or if dates are still missing after the download.
         """
         # A model/feature may derive its spine from same-resolution children and
         # therefore have no market data store entries of its own.
@@ -367,58 +368,74 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
                         continue
 
             # cache miss or caching disabled, retrieve from original storage
-            result: RunResult = (
-                retrieve(io=data_config.io)
-                .load(
-                    io=io_for_caching if self._should_cache_resampled(feed) else None,
-                    data_layer=DataLayer.CURATED,
+            # raise_on_missing_data checks storage before reading, so partially stored data is never used as if complete
+            try:
+                storage_feed = retrieve(io=data_config.io, raise_on_missing_data=True)
+            except MissingDatesError as err:
+                missing_dates = err.missing_dates
+                missing_msg = (
+                    f"{data.product.name} {data.resolution} is missing {len(missing_dates)} dates "
+                    + f"from {start_date} to {end_date} in {data_config.io}"
                 )
-                .run()
-            )
-            # not critical here: a None result falls through to auto-download below
+                if not settings.auto_download_data:
+                    raise DataNotFoundError(
+                        f"{missing_msg}, and 'auto_download_data' is disabled in settings, "
+                        + "please enable it in engine settings or use 'pfeed' to download the data manually."
+                    ) from err
+                # PAID data cannot be downloaded automatically, user must download it manually
+                if data_source.metadata.access_type == DataAccessType.PAID_BY_USAGE:
+                    raise DataNotFoundError(
+                        f"{missing_msg}, and auto-downloading PAID data from {feed.data_source.name} is NOT allowed"
+                    ) from err
+
+                # download takes one date range, so dates already stored between missing ones are downloaded again
+                download_start, download_end = min(missing_dates), max(missing_dates)
+                self._logger.warning(
+                    f"{missing_msg}, auto-downloading {download_start} to {download_end} "
+                    + f"from {feed.data_source.name} to {data_config.io} at {data_config.io.base_path} ..."
+                )
+                download_result: RunResult = feed.download(
+                    product=product,
+                    resolution=data.resolution,
+                    symbol=symbol,
+                    start_date=download_start,
+                    end_date=download_end,
+                    data_origin=data.origin,
+                    io=data_config.io,
+                    **product_specs,
+                ).run()
+                # critical: the full range is required, so dates still missing after the download must raise
+                try:
+                    storage_feed = retrieve(
+                        io=data_config.io, raise_on_missing_data=True
+                    )
+                except MissingDatesError as still_missing:
+                    raise DataNotFoundError(
+                        f"{data.product.name} {data.resolution} is still missing {len(still_missing.missing_dates)} dates "
+                        + f"after downloading from {feed.data_source.name}: {still_missing}"
+                        + (
+                            f", download errors: {download_result.errors}"
+                            if download_result.errors
+                            else ""
+                        )
+                    ) from still_missing
+
+            result: RunResult = storage_feed.load(
+                io=io_for_caching if self._should_cache_resampled(feed) else None,
+                data_layer=DataLayer.CURATED,
+            ).run()
             if result.failed:
                 self._logger.warning(
                     f"failed to retrieve data for {data.product.name} {data.resolution}: {result.errors}"
                 )
+            # critical: every date is stored, so a read without data must raise
             _df: pl.LazyFrame | None = result.data
-            if _df is not None:
-                dfs.append(self._standardize_df(_df))
-            else:
-                if settings.auto_download_data:
-                    # PAID data cannot be downloaded automatically, user must download it manually
-                    if data_source.metadata.access_type == DataAccessType.PAID_BY_USAGE:
-                        raise DataNotFoundError(
-                            f"No data found for {data.product.name} {data.resolution}, and auto-downloading PAID data from {feed.data_source.name} is NOT allowed"
-                        )
-
-                    self._logger.warning(
-                        f"No data found for {data.product.name} {data.resolution} ({start_date} to {end_date}), "
-                        + f"auto-downloading from {feed.data_source.name} to {data_config.io} at {data_config.io.base_path} ..."
-                    )
-                    result: RunResult = feed.download(
-                        product=product,
-                        resolution=data.resolution,
-                        symbol=symbol,
-                        start_date=start_date,
-                        end_date=end_date,
-                        data_origin=data.origin,
-                        io=data_config.io,
-                        **product_specs,
-                    ).run()
-                    # critical: data is required here, so a failure must raise
-                    _df: pl.LazyFrame | None = result.data
-                    if _df is None:
-                        raise DataNotFoundError(
-                            f"Failed to download data for {data.product.name} {data.resolution}"
-                            + (f": {result.errors}" if result.errors else "")
-                        )
-                    else:
-                        dfs.append(self._standardize_df(_df))
-                else:
-                    raise DataNotFoundError(
-                        f"No data found for {data.product.name} {data.resolution}.\n"
-                        + "and 'auto_download_data' is disabled in settings, please enable it in engine settings or use 'pfeed' to download the data manually."
-                    )
+            if _df is None:
+                raise DataNotFoundError(
+                    f"Failed to retrieve data for {data.product.name} {data.resolution}"
+                    + (f": {result.errors}" if result.errors else "")
+                )
+            dfs.append(self._standardize_df(_df))
 
         # concat just stacks per-(product, resolution) frames; sort by KEY_COLS
         # (date-leading) so _df holds a deterministic, date-ascending invariant

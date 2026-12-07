@@ -198,6 +198,9 @@ class FakeMarketFeed:
     def download(self, *, product: str, **kwargs: Any) -> FakeMarketFeed:
         self.calls.append(("download", "source"))
         df = self.source.get(product)
+        # like pfeed's download(io=...): what is downloaded is stored in the original storage
+        if df is not None:
+            self.storage[product] = Stored(df)
         self._pending = (product, Stored(df) if df is not None else None)
         return self
 
@@ -362,7 +365,8 @@ class TestMaterialize:
 
         env.store.materialize()
 
-        assert env.feed.calls[-1] == ("download", "source")
+        # the downloaded range is read again from the original storage
+        assert env.feed.calls == [("download", "source"), ("retrieve", "storage")]
         assert get_closes(env.store) == [1.0, 2.0, 3.0]
 
     def test_missing_data_raises_when_auto_download_is_disabled(
@@ -388,7 +392,7 @@ class TestMaterialize:
     def test_failed_download_raises(self, env: MaterializeEnv) -> None:
         env.add_product(create_product())
 
-        with pytest.raises(DataNotFoundError, match="Failed to download"):
+        with pytest.raises(DataNotFoundError, match="still missing"):
             env.store.materialize()
 
     def test_products_are_combined_into_one_sorted_spine(
