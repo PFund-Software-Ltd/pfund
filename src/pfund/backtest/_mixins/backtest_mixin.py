@@ -10,6 +10,8 @@ if TYPE_CHECKING:
 
     from pfund.backtest.cv.dataset_splits import DatasetSplits, FoldNum, SplitPart
     from pfund.components.actor_proxy import ActorProxy
+    from pfund.components.features.feature_base import Transformation
+    from pfund.components.models.model_base import Prediction
     from pfund.data_config import DataConfig
     from pfund.engines.contexts.backtest_engine_context import BacktestEngineContext
     from pfund.engines.settings.backtest_engine_settings import BacktestEngineSettings
@@ -419,15 +421,9 @@ class BacktestMixin(ComponentMixin):
     def _publish_signals(self, signals: Signals, data: BarData):
         pass
 
-    def update_df(self, data: Any) -> None:
+    def update_df(self, data: Prediction | Transformation) -> None:
         """Store a trading DataFrame, collect a LazyFrame, or build from X and signals."""
-        if isinstance(data, pl.LazyFrame):
-            data = data.collect()
-        if isinstance(data, pl.DataFrame):
-            self.store.set_df(data)
-            return
-        if not isinstance(data, Signals):
-            data = cast("Component", self).to_signals(data)
+        data = cast("Component", self).to_signals(data)  # ty: ignore[invalid-argument-type]
         signals_df = pl.DataFrame(data)
         trading_df = pl.concat([self.X, signals_df], how="horizontal")
         self.store.set_df(trading_df)
@@ -435,6 +431,14 @@ class BacktestMixin(ComponentMixin):
     @override
     def save_df(self) -> None:
         """Saves the trading df as the data artifact, see DataFrameMixin.save_df(), and logs it to the mtflow run."""
+        # like load() and X: the trading df's signals and its data=<hash> dir belong to the split in use
+        is_saving_without_split_after_built = (
+            self._is_built and self.context._active_split is None
+        )
+        if is_saving_without_split_after_built:
+            raise RuntimeError(
+                f"{self.name}.save_df() needs a dataset split, call it inside engine.use_split()"
+            )
         super().save_df()
         self._log_artifact(ArtifactType.data)
 

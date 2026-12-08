@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, override
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
     from pfund.backtest.cv.dataset_splits import SplitPart
-    from pfund.components.models.model_base import BaseModel
+    from pfund.components.models.model_base import BaseModel, Prediction
 
 import datetime
 import hashlib
@@ -84,6 +84,15 @@ class BacktestModelMixin(BacktestMixin):
                     f"No trained model found for model '{self.name}'. "
                 ) from None
         super()._materialize()
+
+    @override
+    def update_df(self, data: Prediction) -> None:  # ty: ignore[incompatible-method-override]
+        """Sets the trading df to X + the signals converted from predict()'s output, see BaseModel.to_signals().
+
+        pred = model.predict(model.X)
+        model.update_df(pred)
+        """
+        super().update_df(data)
 
     def load(self, artifact_path: str | Path | None = None) -> None:
         """Loads the saved model, see BaseModel.load(), and warns if the split in use overlaps what it was trained on.

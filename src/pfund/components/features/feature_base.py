@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from pfund.typing import ColumnName
 
     type FeatureValue = "NDArray[Any] | Tensor | Sequence[Any] | pl.Series"
+    # what transform() returns, converted to signals by to_signals()
+    type Transformation = FeatureValue | dict[ColumnName, FeatureValue]
 
 from abc import ABC, abstractmethod
 
@@ -33,13 +35,11 @@ class BaseFeature(ComponentMixin, ABC, metaclass=MetaFeature):
         X: pl.DataFrame,
         *args: Any,
         **kwargs: Any,
-    ) -> FeatureValue | dict[ColumnName, FeatureValue]:
+    ) -> Transformation:
         """Extract features from the input data"""
         pass
 
-    def to_signals(
-        self, features: FeatureValue | dict[ColumnName, FeatureValue]
-    ) -> Signals:
+    def to_signals(self, features: Transformation) -> Signals:
         """Converts the output of transform() to signals
 
         Args:

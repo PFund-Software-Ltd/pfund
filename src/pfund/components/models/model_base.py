@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from pfund.backtest._mixins.model_mixin import TrainedOn
 
     type UnderlyingModel = nn.Module | BaseEstimator | linen.Module | eqx.Module
+    # what predict() returns, converted to signals by to_signals()
+    type Prediction = NDArray[Any] | Tensor | Array
 
 import hashlib
 import sys
@@ -125,9 +127,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
             )
 
     @abstractmethod
-    def predict(
-        self, X: pl.DataFrame, *args: Any, **kwargs: Any
-    ) -> NDArray[Any] | Tensor | Array:
+    def predict(self, X: pl.DataFrame, *args: Any, **kwargs: Any) -> Prediction:
         pass
 
     def __getattr__(self, name: str):
@@ -156,7 +156,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 f"'{self.name}' and its underlying model '{self.model.__class__.__name__}' both have no attribute '{name}'"
             ) from err
 
-    def to_signals(self, pred: NDArray[Any] | Tensor | Array) -> Signals:
+    def to_signals(self, pred: Prediction) -> Signals:
         """Converts the output of predict() to signals
 
         Args:

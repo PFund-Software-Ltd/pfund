@@ -5,8 +5,7 @@ from typing import TYPE_CHECKING, Any
 from collections.abc import Callable
 
 if TYPE_CHECKING:
-    from pfund.components.features.feature_base import FeatureValue
-    from pfund.typing import ColumnName
+    from pfund.components.features.feature_base import Transformation
 
 import polars as pl
 import talib
@@ -136,9 +135,7 @@ class Indicator(BaseFeature):
         info = self.get_talib_info()
         return {**info["input_names"], **info["parameters"]}
 
-    def transform(
-        self, X: pl.DataFrame
-    ) -> FeatureValue | dict[ColumnName, FeatureValue]:
+    def transform(self, X: pl.DataFrame) -> Transformation:
         inds = self.indicator(X, **self.__pfund_kwargs__)
         # polars in, polars out: talib returns a pl.Series or a pl.DataFrame
         if isinstance(inds, pl.Series):
