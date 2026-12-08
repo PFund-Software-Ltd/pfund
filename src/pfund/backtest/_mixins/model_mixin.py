@@ -53,10 +53,18 @@ class TrainedOn(PydanticModel):
         )
 
     def __str__(self) -> str:
-        # e.g. "train set (fold 2) on a 1d grid, [2026-07-01 00:00:00, 2026-07-05 00:00:00)"
+        # e.g. "train set (fold 2) [2026-07-01 00:00:00, 2026-07-05 00:00:00)
+        #        of data range [2026-07-01 00:00:00, 2026-07-08 00:00:00), split on a 1d grid"
         fold = f" (fold {self.fold})" if self.fold is not None else ""
         intervals = ", ".join(f"[{start}, {end})" for start, end in self.intervals)
-        return f"{self.part} set{fold} on a {self.split_recipe.split_resolution} grid, {intervals}"
+        data_start = datetime.datetime.combine(self.data_start, datetime.time())
+        data_end = datetime.datetime.combine(
+            self.data_end, datetime.time()
+        ) + datetime.timedelta(days=1)
+        return (
+            f"{self.part} set{fold} {intervals}\n"
+            + f"      of data range [{data_start}, {data_end}), split on a {self.split_recipe.split_resolution} grid"
+        )
 
 
 class BacktestModelMixin(BacktestMixin):
@@ -78,7 +86,10 @@ class BacktestModelMixin(BacktestMixin):
         super()._materialize()
 
     def load(self, artifact_path: str | Path | None = None) -> None:
-        """Loads the saved model, see BaseModel.load(), and warns if the split in use overlaps what it was trained on."""
+        """Loads the saved model, see BaseModel.load(), and warns if the split in use overlaps what it was trained on.
+
+        Without artifact_path, loads the model trained for the split in use, see _find_trained_model().
+        """
         # like X (see BacktestMixin.get_df()), not during build: child models are loaded there before any split can be chosen
         is_loading_without_split_after_built = (
             artifact_path is None
@@ -90,9 +101,71 @@ class BacktestModelMixin(BacktestMixin):
                 f"{self.name}.load() needs a dataset split, call engine.use_split() first, "
                 + "or pass model.load(artifact_path=...)"
             )
+        if artifact_path is None and self.context._active_split is not None:
+            artifact_path = self._find_trained_model(self.context._active_split)
         cast("BaseModel", super()).load(artifact_path)
         self._use_artifact(ArtifactType.model, artifact_path)
         self._warn_if_in_sample(self.context._active_split)
+
+    def _find_trained_model(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
+        """The saved model to load under `split`, a model that never saw its rows unless it's a train set.
+
+        A model is only saved under train or trainval (see save()), so pfund checks those splits' data={hash} dirs:
+        - test: trainval, otherwise train under holdout (both out-of-sample, trainval is the refit)
+        - val of fold k: train of fold k
+        - train of fold k / trainval: the same split, e.g. to resume training
+
+        Raises:
+            FileNotFoundError: if none of them is saved, listing the models trained under the current data setup.
+        """
+        part, fold = split
+        loadable_splits: list[tuple[SplitPart, FoldNum | None]]
+        if part == "test":
+            loadable_splits = [("trainval", None)]
+            if self.dataset_splits.is_holdout:
+                loadable_splits.append(("train", 0))
+        elif part == "val":
+            loadable_splits = [("train", fold)]
+        else:
+            loadable_splits = [split]
+        current_path = self.get_artifact_location(ArtifactType.model)
+
+        def _get_model_path(split: tuple[SplitPart, FoldNum | None]) -> Path:
+            # the model of another split differs only by its data={hash} dir
+            data_sha256 = self._hash_data_fields(
+                {**self._data_fields(), "active_split": split}
+            )
+            data_dir = f"data={data_sha256}"
+            return current_path.parents[1] / data_dir / current_path.name
+
+        for loadable_split in loadable_splits:
+            if (model_path := _get_model_path(loadable_split)).exists():
+                return model_path
+
+        def _format(split: tuple[SplitPart, FoldNum | None]) -> str:
+            part, fold = split
+            return repr(part) if fold is None else f"{part!r} (fold {fold})"
+
+        saveable_splits: list[tuple[SplitPart, FoldNum | None]] = [
+            *(("train", k) for k in range(self.dataset_splits.num_folds)),
+            ("trainval", None),
+        ]
+        trained_splits = [
+            saveable_split
+            for saveable_split in saveable_splits
+            if _get_model_path(saveable_split).exists()
+        ]
+        trained = (
+            "found models trained on " + ", ".join(map(_format, trained_splits))
+            if trained_splits
+            else "found no trained model under the current data setup (data range, dataset_splits, declared data), "
+            + "if it changed since training, find the model with `pfund model list`"
+        )
+        raise FileNotFoundError(
+            f"'{self.name}' under engine.use_split({_format(split)}) loads a model trained on "
+            + " or ".join(map(_format, loadable_splits))
+            + f", none is saved; {trained}, or pass model.load(artifact_path=...)"
+        )
 
     @override
     def _use_split(self, part: SplitPart, fold: FoldNum | None = None) -> None:

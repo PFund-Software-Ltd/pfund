@@ -1266,7 +1266,8 @@ class TestTrainedOnProperty:
         mocker.patch.object(split_model, "_load_model")
         mocker.patch.object(split_model, "_encode", return_value=b"model")
 
-        split_model.load()
+        # a path: after build, load() needs a split or a path
+        split_model.load(artifact_path="model.safetensors")
 
         assert [entry.intervals for entry in split_model.trained_on] == [
             [(JAN[0], JAN[7])]
