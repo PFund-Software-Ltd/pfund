@@ -556,14 +556,6 @@ class ComponentBaseMixin:
             )
         return inputs
 
-    def _data_fields(self) -> dict[str, Any]:
-        """The declared data and engine range used to compute the data hash."""
-        return {
-            "datas": self._data_inputs,
-            "data_start": self.context.data_start,
-            "data_end": self.context.data_end,
-        }
-
     @property
     def _source_file_path(self) -> Path:
         if self._source_file_path_provided is not None:

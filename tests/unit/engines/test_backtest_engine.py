@@ -1220,7 +1220,6 @@ def _trained_on(*intervals: tuple[datetime.datetime, datetime.datetime]) -> Any:
     from pfund.backtest.cv.recipe import SplitRecipe
 
     return TrainedOn(
-        data_sha256="0" * 16,
         data_start=datetime.date(2024, 1, 1),
         data_end=datetime.date(2024, 1, 10),
         split_recipe=SplitRecipe.from_input(100, split_resolution="1d"),

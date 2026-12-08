@@ -132,7 +132,7 @@ class SplitRecipe(PydanticModel):
 
     @property
     def label(self) -> str:
-        """A short, readable name of the split method, for a component's data dir name.
+        """A short, readable name of the split method, for a component's split dir name, e.g. split=721_1d.
 
         A holdout reads as its train/val/test ratios: the dataset_splits shorthand when it's exact,
         e.g. "721" (70/20/10), "100" (100% train), otherwise the percentages, e.g. "75-15-10", "72.5-17.5-10".

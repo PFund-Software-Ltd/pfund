@@ -40,6 +40,22 @@ class BaseEngineContext[SettingsT: BaseEngineSettings]:
         self.config: PFundConfig = get_config().scoped(self.name)
         self.logging_config: dict[str, Any] = get_logging_config()
         self.settings = self._resolve_settings(settings)
+        self.lakehouse_path = self._resolve_lakehouse_path()
+
+    def _resolve_lakehouse_path(self) -> str:
+        """The root of the runs' files: pfund's engine-scoped data_path by default,
+        or <datalake template's base_path>/<engine name> when the user passes a datalake, see TradingStore.setup_lakehouse().
+        """
+        import posixpath
+
+        datalake = self.settings.datalake
+        if datalake is None:
+            # pfund's data_path is already engine-scoped
+            return str(self.config.data_path)
+        # the user's IO is only a template: it's built before any engine exists, so its
+        # base_path is the lakehouse root, nest it under the engine name (like config.data_path)
+        # NOTE: posixpath, not Path, which collapses the "//" of a URI (e.g. s3://)
+        return posixpath.join(datalake._base_path, self.name)
 
     def _resolve_settings(self, settings: SettingsT | None) -> SettingsT:
         # load settings if it's None

@@ -7,7 +7,6 @@ if TYPE_CHECKING:
 
     from pfund._pfeed_source.component.data_model import (
         CheckpointArtifact,
-        DatasetArtifact,
         ModelArtifact,
         PFundComponentDataModel,
         SourceArtifact,
@@ -169,15 +168,19 @@ class PFundComponentDataHandler(
                                 _pfeed_metadata.json  (BlobIO's manifest of the files below)
                                 metadata.json  (pfund's own metadata of the run)
                                 source.py  (component source code)
-                                data=<label>_<hash>/  (one per data selection, see DatasetArtifact.data_dir_path)
-                                    _pfeed_metadata.json
-                                    model.safetensors or model.joblib  (trained model)
-                                    trading_df/  (the component's own DuckLakeIO of this data selection,
-                                                  catalog pfeed.db + data/ inside, see TradingStore.datalake)
-                                    checkpoints/
-                                        step=0/
+                                split=<recipe>_<split_resolution>/  (backtesting only, e.g. split=721_1d, see DatasetArtifact.split_dir_path)
+                                    <part>/  (train, val, test, trainval)
+                                        fold=<n>/  (cross-validation only)
                                             _pfeed_metadata.json
-                                            checkpoint.pth
+                                            model.safetensors or model.joblib  (trained model)
+                                            checkpoints/
+                                                step=0/
+                                                    _pfeed_metadata.json
+                                                    checkpoint.pth
+                                            mode=<backtest mode>/  (e.g. mode=vectorized)
+                                                trading_df/  (the component's own DuckLakeIO of this split and mode,
+                                                              catalog pfeed.db + data/ inside, see TradingStore.datalake)
+                                Outside backtesting there's no split, the model, checkpoints/ and trading_df/ are in the component's dir.
     """
 
     # the base of the artifacts' metadata, each artifact is stamped with its data model's own, see PFundComponentDataModel.Metadata
@@ -186,6 +189,8 @@ class PFundComponentDataHandler(
     # the ones below are for pfund's metadata.json of the component, written once per run per component
     METADATA_FILE_NAME: ClassVar[str] = "metadata.json"
     METADATA_SCHEMA_VERSION: ClassVar[int] = 1
+    # the name levels of the component's dir, followed by the split dirs and the checkpoints/ dir, see _create_dataset_key()
+    _COMPONENT_LEVELS: ClassVar[tuple[str, ...]] = ("component_type", "component_name")
 
     def __init__(
         self,
@@ -278,19 +283,18 @@ class PFundComponentDataHandler(
             "component_type": component.component_type.to_plural(),
             "component_name": component.name,
         }
-        # a model and its checkpoints are stored per data selection (data, data range, splits, split in use),
-        # in the component's data=<label>_<hash> dir, see DatasetArtifact.data_dir_path,
+        # a model and its checkpoints are stored per split, in the component's split dirs, see DatasetArtifact.split_dir_path,
         # so e.g. each cross-validation fold keeps its own model and checkpoints.
-        # NOTE: the blob IO has plain dataset dirs, so the value is the dir name itself, i.e. "data=<label>_<hash>".
-        # the data artifact (trading_df) is already in that dir: its IO is the data selection's datalake, see TradingStore.datalake
-        is_data_scoped = data_model.artifact_type in (
+        # NOTE: the blob IO has plain dataset dirs, so each value is the dir name itself, e.g. "split=721_1d".
+        # the data artifact (trading_df) is already in those dirs: its IO is the split's datalake, see TradingStore.datalake
+        is_split_scoped = data_model.artifact_type in (
             ArtifactType.model,
             ArtifactType.checkpoint,
         )
-        if is_data_scoped:
-            name["data"] = cast("DatasetArtifact", data_model).data_dir_path.name
-        # source is a file of the component's dir, the model a file of its data dir (see _blob_file_name()),
-        # checkpoints are their own dataset in the data dir's checkpoints/ dir, partitioned by step
+        if is_split_scoped:
+            name |= component._get_split_dirs()
+        # source is a file of the component's dir, the model a file of its split dir (see _blob_file_name()),
+        # checkpoints are their own dataset in the split dir's checkpoints/ dir, partitioned by step
         partition_by: tuple[str, ...] = ()
         if data_model.artifact_type == ArtifactType.checkpoint:
             name["artifact"] = cast(
@@ -310,7 +314,7 @@ class PFundComponentDataHandler(
     def _create_component_dataset_key(self) -> DatasetKey:
         """The key of pfund's metadata.json: the component's dir, where the source file is too."""
         key = self._dataset_key
-        name = {k: v for k, v in key.name.items() if k not in ("data", "artifact")}
+        name = {level: key.name[level] for level in self._COMPONENT_LEVELS}
         return DatasetKey(namespace=key.namespace, name=name, partition_by=())
 
     def _validate_schema(self, df: pl.DataFrame) -> pl.DataFrame:
@@ -366,7 +370,7 @@ class PFundComponentDataHandler(
             # isoformat(): default=str below would write it with a space instead of the ISO "T"
             "created_at": get_utc_now().isoformat(),
             "versions": _get_versions(),
-            # in backtesting, it also has backtest_mode, see BacktestMixin.to_dict()
+            # the component's setup only: the split and the backtest mode are in the artifacts' dirs, see _create_dataset_key()
             **self._data_model.component.to_dict(),
         }
         # default=str: the signature/config/params can hold objects JSON can't express, e.g. a torch module,
@@ -440,10 +444,10 @@ class PFundComponentDataHandler(
     def resolve_artifact_path(self, artifact_path: str | Path | None = None) -> Path:
         """The full path of a bytes artifact's file: an absolute path as is, a relative one under the component's dir.
 
-        e.g. "data=<label>_<hash>/model.safetensors" -> <lakehouse>/runs/BACKTEST/<project>/<run>/models/<name>/data=<label>_<hash>/model.safetensors
+        e.g. "split=721_1d/train/model.safetensors" -> <lakehouse>/runs/BACKTEST/<project>/<run>/models/<name>/split=721_1d/train/model.safetensors
 
         Args:
-            artifact_path: the file, None for the component's own, of its current data selection.
+            artifact_path: the file, None for the component's own, of its current split.
         """
         runs_dir = Path(self._blob_io._base_path)
         if artifact_path is None:
@@ -467,42 +471,73 @@ class PFundComponentDataHandler(
     def _create_dataset_key_from_path(
         self, path: Path
     ) -> tuple[DatasetKey, Partition, FileName]:
-        """The key, partition and file name of the artifact file at `path`, which may be of another run or data selection.
+        """The key, partition and file name of the artifact file at `path`, which may be of another run or split.
 
-        The path's dirs are the values of the artifact's DatasetKey levels (see _create_dataset_key()),
-        so they're mapped onto the levels of the component's own key, e.g. another data=<label>_<hash> dir.
+        The path's dirs are the values of the artifact's DatasetKey levels (see _create_dataset_key()).
+        The split dirs between the component's dir and the file are read from the path itself,
+        so e.g. a model of a holdout split can be loaded under a cross-validation one, which has a fold dir more.
         """
+        from pfund._pfeed_source.component.data_model import CheckpointArtifact
+
         runs_dir = Path(self._blob_io._base_path)
         key = self._dataset_key
         expected = "/".join(
             [
                 str(runs_dir),
-                *(f"<{level}>" for level in [*key.namespace, *key.name]),
+                *(f"<{level}>" for level in [*key.namespace, *self._COMPONENT_LEVELS]),
+                "[split=<recipe>_<split_resolution>/<part>/[fold=<n>/]]",
+                *(
+                    [CheckpointArtifact.CHECKPOINTS_DIR_NAME]
+                    if "artifact" in key.name
+                    else []
+                ),
                 *(f"{level}=<{level}>" for level in key.partition_columns),
                 "<file name>",
             ]
         )
+        not_an_artifact = ValueError(
+            f"{path} is not a {self._data_model.artifact_type} artifact, expected {expected}"
+        )
         if not path.is_relative_to(runs_dir):
             raise ValueError(f"{path} is not a stored artifact, expected {expected}")
         parts = path.relative_to(runs_dir).parts
-        num_namespace, num_name = len(key.namespace), len(key.name)
-        if len(parts) != num_namespace + num_name + len(key.partition_by) + 1:
-            raise ValueError(
-                f"{path} is not a {self._data_model.artifact_type} artifact, expected {expected}"
-            )
+        num_namespace = len(key.namespace)
+        num_component = len(self._COMPONENT_LEVELS)
+        num_partitions = len(key.partition_by)
+        if len(parts) < num_namespace + num_component + num_partitions + 1:
+            raise not_an_artifact
         namespace = dict(zip(key.namespace, parts[:num_namespace], strict=True))
         name = dict(
-            zip(key.name, parts[num_namespace : num_namespace + num_name], strict=True)
-        )
-        # the levels that aren't per run or data selection must be the component's own, e.g. checkpoints/
-        if name.get("artifact", key.name.get("artifact")) != key.name.get("artifact"):
-            raise ValueError(
-                f"{path} is not a {self._data_model.artifact_type} artifact, expected {expected}"
+            zip(
+                self._COMPONENT_LEVELS,
+                parts[num_namespace : num_namespace + num_component],
+                strict=True,
             )
+        )
+        # the dirs between the component's dir and the partition dirs (or the file): the split dirs, then checkpoints/
+        split_dirs = list(
+            parts[num_namespace + num_component : len(parts) - num_partitions - 1]
+        )
+        if "artifact" in key.name:
+            if not split_dirs or split_dirs[-1] != key.name["artifact"]:
+                raise not_an_artifact
+            artifact_dir = split_dirs.pop()
+        else:
+            artifact_dir = None
+        if split_dirs:
+            is_split_dirs = (
+                len(split_dirs) in (2, 3)
+                and split_dirs[0].startswith("split=")
+                and not split_dirs[1].startswith(("split=", "fold=", "mode="))
+                and (len(split_dirs) == 2 or split_dirs[2].startswith("fold="))
+            )
+            if not is_split_dirs:
+                raise not_an_artifact
+            name |= dict(zip(("split", "part", "fold"), split_dirs, strict=False))
+        if artifact_dir is not None:
+            name["artifact"] = artifact_dir
         partition: list[str | int] = []
-        for level, part in zip(
-            key.partition_columns, parts[num_namespace + num_name : -1], strict=True
-        ):
+        for level, part in zip(key.partition_columns, parts[-num_partitions - 1 : -1], strict=True):
             value = part.removeprefix(f"{level}=")
             if value == part:
                 raise ValueError(f"{path} has no {level}= dir, expected {expected}")
@@ -524,8 +559,8 @@ class PFundComponentDataHandler(
         pfund's metadata.json of the component isn't included, see PFundComponentFeed.load_metadata().
 
         Args:
-            artifact_path: the file of a bytes artifact to read, e.g. a model of another data selection,
-                see resolve_artifact_path(). None reads the component's own, of its current data selection.
+            artifact_path: the file of a bytes artifact to read, e.g. a model of another split,
+                see resolve_artifact_path(). None reads the component's own, of its current split.
 
         Returns (None, {}) if the data artifact isn't stored.
 

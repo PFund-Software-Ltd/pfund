@@ -19,7 +19,7 @@ def _resolve_base_path(
     run: str,
     component_type: str,
     component_name: str | None,
-    data_dir: str | None,
+    split_dir: str | None,
 ) -> Path:
     """A component's datalake dir of a run, see TradingStore.setup_lakehouse().
 
@@ -33,8 +33,6 @@ def _resolve_base_path(
         raise click.UsageError(
             "--component-name is required, unless --base-path is given"
         )
-    if data_dir is None:
-        raise click.UsageError("--data-dir is required, unless --base-path is given")
     # the same dirs as DataArtifact.artifact_dir, which needs a component instance
     return (
         get_config().scoped(engine_name).data_path
@@ -44,7 +42,7 @@ def _resolve_base_path(
         / run.lower()
         / ComponentType(component_type.lower()).to_plural()
         / component_name
-        / f"data={data_dir.removeprefix('data=')}"
+        / (split_dir or "")
         / DataArtifact.TRADING_DF_DIR_NAME
     )
 
@@ -93,9 +91,10 @@ ducklake = create_table_io_command(
             help="Component name, e.g. SMACross (the component's dir name)",
         ),
         click.option(
-            "--data-dir",
+            "--split-dir",
             default=None,
-            help="Data selection of the component: its data dir name, e.g. data=260701-260705_721_train_594b9e ('data=' optional)",
+            help="The dirs between the component's dir and its trading_df in backtesting, "
+            + "e.g. split=721_1d/train/mode=vectorized, none outside backtesting",
         ),
     ),
 )

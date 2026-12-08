@@ -182,6 +182,52 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         # the components reach the run through the context, e.g. to log a model when it's saved
         self.context.set_mtflow_run(run)
 
+    def _get_run_identity(self) -> str:
+        """What makes two executions the same run: the data range and every component's code and setup.
+
+        Like mtflow, the folder is named by the run name (default_run or e.g. run_001), and the run's identity,
+        like mtflow's run_id, is kept separately (in identity.json, since backtesting has no pfund.db).
+        """
+        import hashlib
+
+        from pfund_kit.utils.json import stable_dumps
+
+        payload = {
+            "data_start": self.context.data_start,
+            "data_end": self.context.data_end,
+            "components": {
+                name: strategy.get_artifact_stamp()
+                for name, strategy in sorted(self._strategies.items())
+            },
+        }
+        return hashlib.sha256(stable_dumps(payload).encode()).hexdigest()
+
+    @override
+    def _prepare_run(self, *, project: str | None, run: str | None) -> None:
+        """Stores the run's identity in its dir, see _get_run_identity(): one run holds one identity.
+
+        default_run holding another identity is cleared first, so it only ever holds the latest run.
+        An mtflow run holding another identity raises, it's never cleared.
+        """
+        identity = self._get_run_identity()
+        stored_identity = self._feed.load_run_identity()
+        if stored_identity == identity:
+            return
+        is_default_run = run is None
+        if is_default_run:
+            # also clears what an older pfund stored without an identity, silently
+            reason = (
+                "it holds another run (different code, setup or data range)"
+                if stored_identity is not None
+                else None
+            )
+            self._clear_run(reason=reason)
+        elif stored_identity is not None:
+            raise RuntimeError(
+                f"run {run!r} holds another run (different code, setup or data range), use a new run"
+            )
+        self._feed.save_run_identity(identity)
+
     @override
     def _create_mtflow_run_metadata(self) -> dict[str, Any]:
         """Summarizes the backtestee, not the dummy strategy hosting a model/feature, and adds the backtest mode."""

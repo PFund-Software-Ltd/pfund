@@ -354,6 +354,13 @@ class BaseEngine[
             if self._mtflow_run is not None
             else (None, None)
         )
+        self._feed.set_run(
+            env=self.env,
+            lakehouse_path=self.context.lakehouse_path,
+            project=project,
+            run=run,
+        )
+        self._prepare_run(project=project, run=run)
         for strategy in self._strategies.values():
             strategy._build(project=project, run=run)
         if self._mtflow_run is not None:
@@ -363,6 +370,28 @@ class BaseEngine[
                 **self._mtflow_run.metadata,
             }
         self._is_built = True
+
+    def _prepare_run(self, *, project: str | None, run: str | None) -> None:
+        """Prepares the run's dir after the components are gathered, before anything is stored in it. No-op by default.
+
+        Args:
+            project: the mtflow run's project, None for default_project.
+            run: the mtflow run's name, None for default_run.
+        """
+
+    def _clear_run(self, reason: str | None = None) -> None:
+        """Deletes everything default_run stored, see PFundEngineFeed.clear_run().
+
+        Args:
+            reason: why it's cleared, logged as a warning, e.g. it holds another run. None clears it silently.
+        """
+        from pfund._pfeed_source.base.data_model import PFundBaseDataModel
+
+        if reason is not None:
+            self._logger.warning(
+                f"clearing {PFundBaseDataModel.DEFAULT_RUN_NAME}: {reason}"
+            )
+        self._feed.clear_run()
 
     def _create_mtflow_run_metadata(self) -> dict[str, Any]:
         """pfund's summary of the run in its mtflow run's row: what ran, on what and over which period.

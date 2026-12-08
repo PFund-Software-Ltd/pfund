@@ -275,41 +275,32 @@ class BacktestMixin(ComponentMixin):
         return Path(source_file)
 
     @override
-    def _data_fields(self) -> dict[str, Any]:
-        return {
-            **super()._data_fields(),
-            "dataset_splits": self.dataset_splits.to_dict(),
-            # already normalized, see BacktestEngine.use_split()
-            "active_split": self.context._active_split,
-        }
-
-    @override
-    def _data_label(self, data_fields: dict[str, Any]) -> str:
-        """Adds the split method and the split in use, e.g. "260701-260705_721_train", "260701-260705_WalkForward_val3".
+    def _get_split_dirs(
+        self, split: tuple[SplitPart, FoldNum | None] | None = None
+    ) -> dict[str, str]:
+        """The split recipe with its grid, the part, and the fold where it says something,
+        e.g. {"split": "split=721_1d", "part": "train"}, {"split": "split=WalkForward_1d", "part": "val", "fold": "fold=3"}.
 
         The fold is left out where it says nothing: a holdout only has fold 0, trainval and test have none.
-        100% train ("100") has only one part, so it's left out too. No split in use reads "nosplit".
+        No split in use reads "nosplit", e.g. a child model loaded during build.
         """
         recipe = self.dataset_splits.recipe
-        labels = [super()._data_label(data_fields), recipe.label]
-        active_split: tuple[SplitPart, FoldNum | None] | None = data_fields[
-            "active_split"
-        ]
-        if active_split is None:
-            labels.append("nosplit")
-        elif recipe.label != "100":
-            part, fold = active_split
-            has_fold = fold is not None and not recipe.is_holdout
-            labels.append(f"{part}{fold}" if has_fold else part)
-        return "_".join(labels)
+        if split is None:
+            split = self.context._active_split
+        dirs = {"split": f"split={recipe.label}_{recipe.split_resolution}"}
+        if split is None:
+            dirs["part"] = "nosplit"
+            return dirs
+        part, fold = split
+        dirs["part"] = part
+        has_fold = fold is not None and not recipe.is_holdout
+        if has_fold:
+            dirs["fold"] = f"fold={fold}"
+        return dirs
 
-    def to_dict(self) -> dict[str, Any]:
-        """Adds how the component was backtested, e.g. so a vectorized df can't seed live trading."""
-        return {
-            **super().to_dict(),
-            "backtest_mode": self.backtest_mode,
-            "dataset_splits": self.dataset_splits.to_dict(),
-        }
+    @override
+    def _get_mode_dirs(self) -> dict[str, str]:
+        return {"mode": f"mode={self.backtest_mode.lower()}"}
 
     @override
     def _add_component[ComponentT: Component](
@@ -452,7 +443,7 @@ class BacktestMixin(ComponentMixin):
     @override
     def save_df(self) -> None:
         """Saves the trading df as the data artifact, see DataFrameMixin.save_df(), and logs it to the mtflow run."""
-        # like load() and X: the trading df's signals and its data=<hash> dir belong to the split in use
+        # like load() and X: the trading df's signals and its split dirs belong to the split in use
         is_saving_without_split_after_built = (
             self._is_built and self.context._active_split is None
         )

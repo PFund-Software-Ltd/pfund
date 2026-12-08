@@ -14,8 +14,8 @@ if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_model import DataArtifact
     from pfund.typing import ColumnName, Component
 
-    # a component's ArtifactMixin._data_sha256, i.e. its data selection
-    type DataSHA256 = str
+    # a component's split and mode dirs, see ArtifactMixin._get_split_dirs() and _get_mode_dirs()
+    type ArtifactDirs = tuple[str, ...]
 
 import datetime
 
@@ -36,9 +36,9 @@ class TradingStore:
         self._df: pl.DataFrame | None = None
         # child components signals = component's feature columns
         self._features: dict[ColumnName, Any] = {}
-        # one datalake per data selection, keyed by its data_sha256, see datalake
-        self._datalakes: dict[DataSHA256, TableIO] = {}
-        # builds the datalake of a data selection from its DataArtifact.artifact_dir, set by setup_lakehouse()
+        # one datalake per split and backtest mode, keyed by their dirs, see datalake
+        self._datalakes: dict[ArtifactDirs, TableIO] = {}
+        # builds the datalake of a split from its DataArtifact.artifact_dir, set by setup_lakehouse()
         self._datalake_factory: Callable[[Path], TableIO] | None = None
         self._blob_io: BlobIO | None = None
 
@@ -48,19 +48,22 @@ class TradingStore:
 
     @property
     def datalake(self) -> TableIO:
-        """The datalake of the component's current data selection, i.e. its data=<label>_<hash>/trading_df dir.
+        """The datalake of the component's current split, e.g. its split=721_1d/train/mode=vectorized/trading_df dir.
 
-        The data selection changes with the split in use (engine.use_split()), so the datalake isn't fixed:
-        it's resolved on each access, and built once per data selection.
+        The split changes with engine.use_split(), so the datalake isn't fixed:
+        it's resolved on each access, and built once per split.
         """
         assert self._datalake_factory is not None, "lakehouse has not been set up"
         component = self._component
-        data_sha256 = component._data_sha256
-        if data_sha256 not in self._datalakes:
+        artifact_dirs = (
+            *component._get_split_dirs().values(),
+            *component._get_mode_dirs().values(),
+        )
+        if artifact_dirs not in self._datalakes:
             data_model = component._feed.create_data_model(component, ArtifactType.data)
             artifact_dir = cast("DataArtifact", data_model).artifact_dir
-            self._datalakes[data_sha256] = self._datalake_factory(artifact_dir)
-        return self._datalakes[data_sha256]
+            self._datalakes[artifact_dirs] = self._datalake_factory(artifact_dir)
+        return self._datalakes[artifact_dirs]
 
     @property
     def blob_io(self) -> BlobIO:
@@ -68,14 +71,13 @@ class TradingStore:
         return self._blob_io
 
     def setup_lakehouse(self) -> None:
-        """Creates the blob IO and configures the table IO, built per data selection on first access, see datalake.
+        """Creates the blob IO and configures the table IO, built per split on first access, see datalake.
 
         Called after the component's name is final, it is in the datalake's path:
         - <lakehouse_path>/<PFundBaseDataModel.RUNS_DIR_NAME>: the blob IO, with plain dataset dirs, i.e. runs/BACKTEST/...
-        - <lakehouse_path>/<DataArtifact.artifact_dir>: the component's datalake of a data selection,
-          i.e. <component_path>/data=<label>_<hash>/trading_df
-        lakehouse_path is pfund's engine-scoped data_path by default,
-        or <datalake template's base_path>/<engine name> when the user passes a datalake.
+        - <lakehouse_path>/<DataArtifact.artifact_dir>: the component's datalake of a split,
+          e.g. <component_path>/split=721_1d/train/mode=vectorized/trading_df
+        lakehouse_path is the context's, see BaseEngineContext._resolve_lakehouse_path().
         """
         import posixpath
 
@@ -90,23 +92,18 @@ class TradingStore:
 
             DataLakeIO = pe.DuckLakeIO
             options = {}
-            # pfund's data_path is already engine-scoped
-            lakehouse_path = str(context.config.data_path)
         else:
             import inspect
 
-            # the user's IO is only a template: it's built before any engine exists, so its
-            # base_path is the lakehouse root, nest it under the engine name (like config.data_path)
             DataLakeIO = type(datalake)
             options = {
                 name: getattr(datalake, f"_{name}")
                 for name in inspect.signature(DataLakeIO.__init__).parameters
                 if name not in ("self", "base_path")
             }
-            # NOTE: posixpath, not Path, which collapses the "//" of a URI (e.g. s3://)
-            lakehouse_path = posixpath.join(datalake._base_path, context.name)
+        lakehouse_path = context.lakehouse_path
 
-        # DuckLakeIO creates its catalog (pfeed.db) on construction, so it's deferred to the first access of a data selection
+        # DuckLakeIO creates its catalog (pfeed.db) on construction, so it's deferred to the first access of a split
         def datalake_factory(artifact_dir: Path) -> TableIO:
             return DataLakeIO(
                 base_path=posixpath.join(lakehouse_path, artifact_dir.as_posix()),
@@ -316,13 +313,13 @@ class TradingStore:
         self._component.save_df()
 
     def optimize_datalake(self) -> None:
-        """Compacts the current data selection's datalake tables, see ``TableIO.optimize()``."""
+        """Compacts the current split's datalake tables, see ``TableIO.optimize()``."""
         self.datalake.optimize()
 
     def vacuum_datalake(
         self, retention_hours: int | None = None, dry_run: bool = True
     ) -> VacuumResult:
-        """Deletes the current data selection's datalake history older than ``retention_hours``, see ``TableIO.vacuum()``.
+        """Deletes the current split's datalake history older than ``retention_hours``, see ``TableIO.vacuum()``.
 
         Pfeed's safe defaults apply: ``dry_run=True`` and ``TableIO.DEFAULT_VACUUM_RETENTION``.
         """

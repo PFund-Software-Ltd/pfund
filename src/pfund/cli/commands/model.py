@@ -33,6 +33,21 @@ def _format_time(stamp: ModelArtifactMetadata) -> str:
     return stamp.created_at.strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
+def _iter_split_dirs(component_dir: Path):
+    """The split dirs of a component that can hold a model, sorted, e.g. split=721_1d/train, split=WalkForward_1d/train/fold=3.
+
+    See ArtifactMixin._get_split_dirs().
+    """
+    for recipe_dir in _iter_dirs(component_dir):
+        if not recipe_dir.name.startswith("split="):
+            continue
+        for part_dir in _iter_dirs(recipe_dir):
+            yield part_dir
+            for fold_dir in _iter_dirs(part_dir):
+                if fold_dir.name.startswith("fold="):
+                    yield fold_dir
+
+
 def _iter_dirs(path: Path, name: str | None = None):
     """The sub dirs of `path`, sorted, only `name` if given (case-insensitive)."""
     if not path.is_dir():
@@ -96,7 +111,7 @@ def list_models(
 
     num_files = 0
     root = Tree(f"[bold]{data_path}[/bold]")
-    # <data_path>/<engine>/runs/<env>/<project>/<run>/models/<name>/data=<label>_<hash>/..., see PFundComponentDataHandler._create_dataset_key()
+    # <data_path>/<engine>/runs/<env>/<project>/<run>/models/<name>/split=<recipe>_<res>/<part>/[fold=<n>/]..., see PFundComponentDataHandler._create_dataset_key()
     for engine_dir in _iter_dirs(data_path, engine_name):
         runs_dir = engine_dir / PFundBaseDataModel.RUNS_DIR_NAME
         engine_tree: Tree | None = None
@@ -106,9 +121,7 @@ def list_models(
                     run_tree: Tree | None = None
                     for model_dir in _iter_dirs(run_dir / models_dir_name, model_name):
                         model_tree: Tree | None = None
-                        for data_dir in _iter_dirs(model_dir):
-                            if not data_dir.name.startswith("data="):
-                                continue
+                        for data_dir in _iter_split_dirs(model_dir):
                             models = {
                                 file_name: _parse_stamp(stamp)
                                 for file_name, stamp in _read_manifest(data_dir).items()
@@ -133,7 +146,7 @@ def list_models(
                             if not models and not checkpoints:
                                 continue
                             checkpoints.sort(key=lambda checkpoint: checkpoint[0])
-                            # one data selection, so its model and checkpoints are trained on the same split,
+                            # one split, so its model and checkpoints are trained on the same rows,
                             # after the same loaded history in the usual flow; the model's is shown first
                             stamps = [
                                 *models.values(),
@@ -169,7 +182,7 @@ def list_models(
                                 else "  [green]trained on: unknown[/green]"
                             )
                             data_tree = model_tree.add(
-                                f"{data_dir.name}{trained_on_lines}"
+                                f"{data_dir.relative_to(model_dir).as_posix()}{trained_on_lines}"
                             )
                             for file_name, stamp in models.items():
                                 data_tree.add(
@@ -179,7 +192,7 @@ def list_models(
                             if checkpoints:
                                 checkpoints_tree = data_tree.add(checkpoints_dir_name)
                                 for step, file_path, stamp in checkpoints:
-                                    # the step dir holds the file, like the data dir holds the model's
+                                    # the step dir holds the file, like the split dir holds the model's
                                     checkpoints_tree.add(f"step={step}").add(
                                         file_label(file_path, stamp, file_path.name)
                                     )
@@ -210,8 +223,8 @@ def show_model(artifact_path: Path):
     from pfund.enums import ComponentType
 
     path = artifact_path.expanduser().resolve()
-    # models and checkpoints are in a data=<label>_<hash> dir, the component dir's own files (source.py, metadata.json) aren't
-    is_in_data_dir = any(parent.name.startswith("data=") for parent in path.parents)
+    # models and checkpoints are in a split=<recipe>_<res> dir, the component dir's own files (source.py, metadata.json) aren't
+    is_in_data_dir = any(parent.name.startswith("split=") for parent in path.parents)
     stamp = _read_manifest(path.parent).get(path.name)
     if not is_in_data_dir or stamp is None:
         raise click.ClickException(
@@ -236,7 +249,7 @@ def show_model(artifact_path: Path):
     table.add_row("source sha256", str(metadata.source_sha256))
     console.print(table)
 
-    # the component's dir is the one under models/, e.g. .../models/<name>/data=<label>_<hash>/model.safetensors
+    # the component's dir is the one under models/, e.g. .../models/<name>/split=721_1d/train/model.safetensors
     models_dir_name = ComponentType.model.to_plural()
     component_dir = next(
         (parent for parent in path.parents if parent.parent.name == models_dir_name),

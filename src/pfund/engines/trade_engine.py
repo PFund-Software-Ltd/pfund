@@ -404,6 +404,17 @@ class TradeEngine(
         super()._build()
 
     @override
+    def _prepare_run(self, *, project: str | None, run: str | None) -> None:
+        """Every start is a new run: default_run is cleared, an mtflow run is always new.
+
+        Unlike backtesting, a run is never reused: there are no splits or backtest modes to accumulate in it.
+        """
+        if run is None:
+            self._clear_run(
+                reason="every start is a new run, use mtflow to keep past runs"
+            )
+
+    @override
     def run(self, *, run: MTFlowRun | None = None):
         if self.is_running():
             raise RuntimeError("Engine is already running")

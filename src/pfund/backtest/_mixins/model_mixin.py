@@ -31,8 +31,6 @@ class TrainedOn(PydanticModel):
     part and fold pick the rows in it, intervals is a snapshot of those rows.
     """
 
-    # the data selection the rows came from, its hash ends the model's data dir name, see _get_data_dir_name()
-    data_sha256: str
     # the engine's data range the split was cut over, data_end inclusive
     data_start: datetime.date
     data_end: datetime.date
@@ -148,16 +146,16 @@ class BacktestModelMixin(BacktestMixin):
     def _get_model_path(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
         """Where the model saved under `split` of the current data setup is stored, whether or not it exists."""
         current_path = self.get_artifact_location(ArtifactType.model)
-        # the model of another split differs only by its data=<label>_<hash> dir
-        data_dir = self._get_data_dir_name(
-            {**self._data_fields(), "active_split": split}
+        # the model of another split differs only by its split dirs
+        component_dir = current_path.parents[len(self._get_split_dirs())]
+        return component_dir.joinpath(
+            *self._get_split_dirs(split).values(), current_path.name
         )
-        return current_path.parents[1] / data_dir / current_path.name
 
     def _find_trained_model(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
         """The saved model to load under `split`, a model that never saw its rows unless it's a train set.
 
-        A model is only saved under train or trainval (see save()), so pfund checks those splits' data dirs:
+        A model is only saved under train or trainval (see save()), so pfund checks those splits' dirs:
         - test: trainval, otherwise train under holdout (both out-of-sample, trainval is the refit)
         - val of fold k: train of fold k
         - train of fold k / trainval: the same split, e.g. to resume training
@@ -330,7 +328,6 @@ class BacktestModelMixin(BacktestMixin):
         context = self.context
         assert context.data_start is not None and context.data_end is not None
         return TrainedOn(
-            data_sha256=self._data_sha256,
             data_start=context.data_start,
             data_end=context.data_end,
             split_recipe=dataset_splits.recipe,
@@ -350,10 +347,10 @@ class BacktestModelMixin(BacktestMixin):
         returns the rest of the user's dict (optimizer, epoch, ...) so they can resume their loop.
 
         Args:
-            step: the step the checkpoint was saved at, under the current data selection.
+            step: the step the checkpoint was saved at, under the current split.
             artifact_path: the checkpoint file to load instead, e.g. one of another data selection, its step is
                 read from its step= dir. An absolute path, or one relative to the component's dir, see BaseModel.load(),
-                e.g. "data=260701-260705_721_train_594b9e/checkpoints/step=10/checkpoint.pth".
+                e.g. "split=721_1d/train/checkpoints/step=10/checkpoint.pth".
             weights_only: load with a restricted unpickler that can't run code, see
                 PyTorchModel._decode_checkpoint(). Set False only for a trusted checkpoint
                 holding objects it rejects.
