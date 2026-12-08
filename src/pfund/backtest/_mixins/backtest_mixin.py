@@ -421,9 +421,10 @@ class BacktestMixin(ComponentMixin):
     def _publish_signals(self, signals: Signals, data: BarData):
         pass
 
-    def update_df(self, data: Prediction | Transformation) -> None:
-        """Store a trading DataFrame, collect a LazyFrame, or build from X and signals."""
-        data = cast("Component", self).to_signals(data)  # ty: ignore[invalid-argument-type]
+    def update_df(self, data: Prediction | Transformation | Signals) -> None:
+        """Sets the trading df to X + signals, converting predict()/transform()'s output with to_signals() unless it's already Signals."""
+        if not isinstance(data, Signals):
+            data = cast("Component", self).to_signals(data)  # ty: ignore[invalid-argument-type]
         signals_df = pl.DataFrame(data)
         trading_df = pl.concat([self.X, signals_df], how="horizontal")
         self.store.set_df(trading_df)
@@ -484,7 +485,7 @@ class BacktestMixin(ComponentMixin):
             reason: why the persisted trading df can't be reused, e.g. it isn't stored or it is stale.
         """
         self.logger.warning(
-            f"{reason}. Running its vectorized backtest on the fly...",
+            f"{reason}. Computing its signals on X and saving a new trading df...",
             style=TextStyle.BOLD + RichColor.YELLOW,
         )
         signals = self._signalize(self.X)
