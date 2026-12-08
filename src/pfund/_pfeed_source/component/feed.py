@@ -270,7 +270,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         Args:
             artifact_path: the file of a model or checkpoint to read instead of the component's own,
                 e.g. one trained on another data selection. A relative path is under the component's dir,
-                e.g. "data=<data_sha256>/model.safetensors", see PFundComponentDataHandler.resolve_artifact_path().
+                e.g. "data=260701-260705_721_train_594b9e/model.safetensors", see PFundComponentDataHandler.resolve_artifact_path().
             include_metadata: also return the artifact's own metadata, e.g. its source_sha256 stamp.
 
         Raises:

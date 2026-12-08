@@ -125,13 +125,13 @@ class DatasetArtifact(PFundComponentDataModel):
     Metadata: ClassVar[type[ArtifactMetadata]] = DatasetArtifactMetadata
 
     @property
-    def data_sha256_path(self) -> Path:
-        """The dir of the component's current data selection, e.g. .../strategies/SMACross/data=<data_sha256>.
+    def data_dir_path(self) -> Path:
+        """The dir of the component's current data selection, e.g. .../strategies/SMACross/data=260701-260705_721_train_594b9e.
 
         One dir per data selection (data, data range, dataset splits, split in use, see ComponentMixin._data_fields()),
         so e.g. each cross-validation fold keeps its own trading df, model and checkpoints.
         """
-        return self.component_path / f"data={self.component._data_sha256}"
+        return self.component_path / self.component._get_data_dir_name()
 
 
 class ModelArtifact(DatasetArtifact):
@@ -157,4 +157,4 @@ class DataArtifact(DatasetArtifact):
 
     @property
     def artifact_dir(self) -> Path:
-        return self.data_sha256_path / self.TRADING_DF_DIR_NAME
+        return self.data_dir_path / self.TRADING_DF_DIR_NAME

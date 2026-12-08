@@ -130,6 +130,27 @@ class SplitRecipe(PydanticModel):
     def is_holdout(self) -> bool:
         return isinstance(self.method, Holdout)
 
+    @property
+    def label(self) -> str:
+        """A short, readable name of the split method, for a component's data dir name.
+
+        A holdout reads as its train/val/test ratios: the dataset_splits shorthand when it's exact,
+        e.g. "721" (70/20/10), "100" (100% train), otherwise the percentages, e.g. "75-15-10", "72.5-17.5-10".
+        Cross-validation reads as the splitter's class name, e.g. "WalkForward".
+        """
+        if not isinstance(self.method, Holdout):
+            return type(self.method).__name__
+        # rounded to drop float noise, e.g. 0.7 * 100 = 70.00000000000001
+        percents = [
+            round(ratio * 100, 6)
+            for ratio in (self.method.train, self.method.val, self.method.test)
+        ]
+        if percents == [100, 0, 0]:
+            return "100"
+        if all(percent % 10 == 0 for percent in percents):
+            return "".join(str(int(percent // 10)) for percent in percents)
+        return "-".join(f"{percent:g}" for percent in percents)
+
 
 def _method_to_dict(method: Holdout | CrossValidator) -> dict[str, Any]:
     """The method as its class path and constructor parameters, e.g.

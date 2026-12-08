@@ -283,6 +283,26 @@ class BacktestMixin(ComponentMixin):
             "active_split": self.context._active_split,
         }
 
+    @override
+    def _data_label(self, data_fields: dict[str, Any]) -> str:
+        """Adds the split method and the split in use, e.g. "260701-260705_721_train", "260701-260705_WalkForward_val3".
+
+        The fold is left out where it says nothing: a holdout only has fold 0, trainval and test have none.
+        100% train ("100") has only one part, so it's left out too. No split in use reads "nosplit".
+        """
+        recipe = self.dataset_splits.recipe
+        labels = [super()._data_label(data_fields), recipe.label]
+        active_split: tuple[SplitPart, FoldNum | None] | None = data_fields[
+            "active_split"
+        ]
+        if active_split is None:
+            labels.append("nosplit")
+        elif recipe.label != "100":
+            part, fold = active_split
+            has_fold = fold is not None and not recipe.is_holdout
+            labels.append(f"{part}{fold}" if has_fold else part)
+        return "_".join(labels)
+
     def to_dict(self) -> dict[str, Any]:
         """Adds how the component was backtested, e.g. so a vectorized df can't seed live trading."""
         return {

@@ -48,7 +48,7 @@ class TradingStore:
 
     @property
     def datalake(self) -> TableIO:
-        """The datalake of the component's current data selection, i.e. its data=<data_sha256>/trading_df dir.
+        """The datalake of the component's current data selection, i.e. its data=<label>_<hash>/trading_df dir.
 
         The data selection changes with the split in use (engine.use_split()), so the datalake isn't fixed:
         it's resolved on each access, and built once per data selection.
@@ -73,7 +73,7 @@ class TradingStore:
         Called after the component's name is final, it is in the datalake's path:
         - <lakehouse_path>/<PFundBaseDataModel.RUNS_DIR_NAME>: the blob IO, with plain dataset dirs, i.e. runs/BACKTEST/...
         - <lakehouse_path>/<DataArtifact.artifact_dir>: the component's datalake of a data selection,
-          i.e. <component_path>/data=<data_sha256>/trading_df
+          i.e. <component_path>/data=<label>_<hash>/trading_df
         lakehouse_path is pfund's engine-scoped data_path by default,
         or <datalake template's base_path>/<engine name> when the user passes a datalake.
         """

@@ -117,7 +117,7 @@ class ArtifactMixin:
           i.e. the same params, config and children.
         - `_source_sha256` answers "were these produced by the code that's running now?"
         - the data selection (incl. the data range and the split) isn't stamped: the trading df, model and
-          checkpoints are stored in the selection's own data={data_sha256} dir, see _data_sha256, but a model
+          checkpoints are stored in the selection's own data dir, see _get_data_dir_name(), but a model
           may be loaded from another one on purpose (artifact_path), what it was trained on is its trained_on.
         See _get_stale_reason().
         """
@@ -135,8 +135,30 @@ class ArtifactMixin:
 
     @staticmethod
     def _hash_data_fields(data_fields: dict[str, Any]) -> str:
-        # dir-name key only (data=<hash>), unique per component; 64 bits leaves collisions negligible
+        # unique per component, 64 bits leaves collisions negligible; its first 6 chars end the data dir name
         return hashlib.sha256(stable_dumps(data_fields).encode()).hexdigest()[:16]
+
+    def _get_data_dir_name(self, data_fields: dict[str, Any] | None = None) -> str:
+        """The dir name of a data selection, the current one by default: its readable label and its hash's first 6 chars,
+        e.g. "data=260701-260705_721_train_594b9e", see _data_label().
+
+        The label is for people, the hash keeps it unique: it covers every data field, e.g. the declared products,
+        which the label leaves out. Code reads the artifacts' stamps, never this name.
+        """
+        component = cast("ComponentMixin", self)
+        if data_fields is None:
+            data_fields = component._data_fields()
+        data_sha256 = self._hash_data_fields(data_fields)
+        return f"data={self._data_label(data_fields)}_{data_sha256[:6]}"
+
+    def _data_label(self, data_fields: dict[str, Any]) -> str:
+        """The readable part of the data dir name of `data_fields` (see _data_fields()), its data range,
+        e.g. "260701-260705", or "norange" without one, e.g. a trade engine starting with live data only.
+        """
+        data_start, data_end = data_fields["data_start"], data_fields["data_end"]
+        if data_start is None and data_end is None:
+            return "norange"
+        return f"{data_start:%y%m%d}-{data_end:%y%m%d}"
 
     def get_artifact_stamp(self) -> dict[str, str]:
         """Return the component, source and data hashes, also callable through ActorProxy."""

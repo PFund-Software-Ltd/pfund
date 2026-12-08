@@ -231,7 +231,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         Args:
             artifact_path: the model file to load, e.g. one trained on another data selection.
                 An absolute path, or one relative to the component's dir (<...>/runs/<env>/<project>/<run>/models/<name>),
-                e.g. "data=<data_sha256>/model.safetensors". None loads the model saved under the current data selection.
+                e.g. "data=260701-260705_721_train_594b9e/model.safetensors". None loads the model saved under the current data selection.
 
         Raises:
             FileNotFoundError: no model is stored at the path, with its full path.

@@ -19,7 +19,7 @@ def _resolve_base_path(
     run: str,
     component_type: str,
     component_name: str | None,
-    data_sha256: str | None,
+    data_dir: str | None,
 ) -> Path:
     """A component's datalake dir of a run, see TradingStore.setup_lakehouse().
 
@@ -33,8 +33,8 @@ def _resolve_base_path(
         raise click.UsageError(
             "--component-name is required, unless --base-path is given"
         )
-    if data_sha256 is None:
-        raise click.UsageError("--data-sha256 is required, unless --base-path is given")
+    if data_dir is None:
+        raise click.UsageError("--data-dir is required, unless --base-path is given")
     # the same dirs as DataArtifact.artifact_dir, which needs a component instance
     return (
         get_config().scoped(engine_name).data_path
@@ -44,7 +44,7 @@ def _resolve_base_path(
         / run.lower()
         / ComponentType(component_type.lower()).to_plural()
         / component_name
-        / f"data={data_sha256}"
+        / f"data={data_dir.removeprefix('data=')}"
         / DataArtifact.TRADING_DF_DIR_NAME
     )
 
@@ -93,9 +93,9 @@ ducklake = create_table_io_command(
             help="Component name, e.g. SMACross (the component's dir name)",
         ),
         click.option(
-            "--data-sha256",
+            "--data-dir",
             default=None,
-            help="Data selection of the component: its data=<data_sha256> dir name, without 'data='",
+            help="Data selection of the component: its data dir name, e.g. data=260701-260705_721_train_594b9e ('data=' optional)",
         ),
     ),
 )

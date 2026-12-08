@@ -96,7 +96,7 @@ def list_models(
 
     num_files = 0
     root = Tree(f"[bold]{data_path}[/bold]")
-    # <data_path>/<engine>/runs/<env>/<project>/<run>/models/<name>/data=<data_sha256>/..., see PFundComponentDataHandler._create_dataset_key()
+    # <data_path>/<engine>/runs/<env>/<project>/<run>/models/<name>/data=<label>_<hash>/..., see PFundComponentDataHandler._create_dataset_key()
     for engine_dir in _iter_dirs(data_path, engine_name):
         runs_dir = engine_dir / PFundBaseDataModel.RUNS_DIR_NAME
         engine_tree: Tree | None = None
@@ -210,7 +210,7 @@ def show_model(artifact_path: Path):
     from pfund.enums import ComponentType
 
     path = artifact_path.expanduser().resolve()
-    # models and checkpoints are in a data={data_sha256} dir, the component dir's own files (source.py, metadata.json) aren't
+    # models and checkpoints are in a data=<label>_<hash> dir, the component dir's own files (source.py, metadata.json) aren't
     is_in_data_dir = any(parent.name.startswith("data=") for parent in path.parents)
     stamp = _read_manifest(path.parent).get(path.name)
     if not is_in_data_dir or stamp is None:
@@ -236,7 +236,7 @@ def show_model(artifact_path: Path):
     table.add_row("source sha256", str(metadata.source_sha256))
     console.print(table)
 
-    # the component's dir is the one under models/, e.g. .../models/<name>/data=<data_sha256>/model.safetensors
+    # the component's dir is the one under models/, e.g. .../models/<name>/data=<label>_<hash>/model.safetensors
     models_dir_name = ComponentType.model.to_plural()
     component_dir = next(
         (parent for parent in path.parents if parent.parent.name == models_dir_name),

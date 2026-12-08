@@ -169,7 +169,7 @@ class PFundComponentDataHandler(
                                 _pfeed_metadata.json  (BlobIO's manifest of the files below)
                                 metadata.json  (pfund's own metadata of the run)
                                 source.py  (component source code)
-                                data={data_sha256}/  (one per data selection, see DatasetArtifact.data_sha256_path)
+                                data=<label>_<hash>/  (one per data selection, see DatasetArtifact.data_dir_path)
                                     _pfeed_metadata.json
                                     model.safetensors or model.joblib  (trained model)
                                     trading_df/  (the component's own DuckLakeIO of this data selection,
@@ -279,16 +279,16 @@ class PFundComponentDataHandler(
             "component_name": component.name,
         }
         # a model and its checkpoints are stored per data selection (data, data range, splits, split in use),
-        # in the component's data={data_sha256} dir, see DatasetArtifact.data_sha256_path,
+        # in the component's data=<label>_<hash> dir, see DatasetArtifact.data_dir_path,
         # so e.g. each cross-validation fold keeps its own model and checkpoints.
-        # NOTE: the blob IO has plain dataset dirs, so the value is the dir name itself, i.e. "data={data_sha256}".
+        # NOTE: the blob IO has plain dataset dirs, so the value is the dir name itself, i.e. "data=<label>_<hash>".
         # the data artifact (trading_df) is already in that dir: its IO is the data selection's datalake, see TradingStore.datalake
         is_data_scoped = data_model.artifact_type in (
             ArtifactType.model,
             ArtifactType.checkpoint,
         )
         if is_data_scoped:
-            name["data"] = cast("DatasetArtifact", data_model).data_sha256_path.name
+            name["data"] = cast("DatasetArtifact", data_model).data_dir_path.name
         # source is a file of the component's dir, the model a file of its data dir (see _blob_file_name()),
         # checkpoints are their own dataset in the data dir's checkpoints/ dir, partitioned by step
         partition_by: tuple[str, ...] = ()
@@ -440,7 +440,7 @@ class PFundComponentDataHandler(
     def resolve_artifact_path(self, artifact_path: str | Path | None = None) -> Path:
         """The full path of a bytes artifact's file: an absolute path as is, a relative one under the component's dir.
 
-        e.g. "data=<data_sha256>/model.safetensors" -> <lakehouse>/runs/BACKTEST/<project>/<run>/models/<name>/data=<data_sha256>/model.safetensors
+        e.g. "data=<label>_<hash>/model.safetensors" -> <lakehouse>/runs/BACKTEST/<project>/<run>/models/<name>/data=<label>_<hash>/model.safetensors
 
         Args:
             artifact_path: the file, None for the component's own, of its current data selection.
@@ -470,7 +470,7 @@ class PFundComponentDataHandler(
         """The key, partition and file name of the artifact file at `path`, which may be of another run or data selection.
 
         The path's dirs are the values of the artifact's DatasetKey levels (see _create_dataset_key()),
-        so they're mapped onto the levels of the component's own key, e.g. another data={data_sha256} dir.
+        so they're mapped onto the levels of the component's own key, e.g. another data=<label>_<hash> dir.
         """
         runs_dir = Path(self._blob_io._base_path)
         key = self._dataset_key
