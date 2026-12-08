@@ -94,11 +94,40 @@ class BacktestModelMixin(BacktestMixin):
         """
         super().update_df(data)
 
-    def load(self, artifact_path: str | Path | None = None) -> None:
+    def load(
+        self,
+        artifact_path: str | Path | None = None,
+        *,
+        split: SplitPart | tuple[SplitPart, FoldNum | None] | None = None,
+    ) -> None:
         """Loads the saved model, see BaseModel.load(), and warns if the split in use overlaps what it was trained on.
 
-        Without artifact_path, loads the model trained for the split in use, see _find_trained_model().
+        Without artifact_path or split, loads the model trained for the split in use, see _find_trained_model().
+
+        Args:
+            artifact_path: the model file to load, see BaseModel.load().
+            split: the split the model was saved under, of the current data setup, instead of its artifact_path,
+                e.g. "trainval", ("train", 2), or "train" under holdout (fold 0).
         """
+        if split is not None:
+            if artifact_path is not None:
+                raise ValueError("pass only one of artifact_path and split")
+            part, fold = (split, None) if isinstance(split, str) else split
+            part, fold = self.dataset_splits.normalize_split(part, fold)
+            if part not in ("train", "trainval"):
+                raise ValueError(
+                    f"a model is only saved under 'train' or 'trainval', got split={split!r}"
+                )
+            num_folds = self.dataset_splits.num_folds
+            is_valid_fold = (
+                fold is None if part == "trainval" else fold in range(num_folds)
+            )
+            if not is_valid_fold:
+                expected = (
+                    "no fold" if part == "trainval" else f"a fold in 0..{num_folds - 1}"
+                )
+                raise ValueError(f"{part!r} takes {expected}, got split={split!r}")
+            artifact_path = self._get_model_path((part, fold))
         # like X (see BacktestMixin.get_df()), not during build: child models are loaded there before any split can be chosen
         is_loading_without_split_after_built = (
             artifact_path is None
@@ -108,13 +137,23 @@ class BacktestModelMixin(BacktestMixin):
         if is_loading_without_split_after_built:
             raise RuntimeError(
                 f"{self.name}.load() needs a dataset split, call engine.use_split() first, "
-                + "or pass model.load(artifact_path=...)"
+                + "or pass model.load(split=...) or model.load(artifact_path=...)"
             )
         if artifact_path is None and self.context._active_split is not None:
             artifact_path = self._find_trained_model(self.context._active_split)
         cast("BaseModel", super()).load(artifact_path)
         self._use_artifact(ArtifactType.model, artifact_path)
         self._warn_if_in_sample(self.context._active_split)
+
+    def _get_model_path(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
+        """Where the model saved under `split` of the current data setup is stored, whether or not it exists."""
+        current_path = self.get_artifact_location(ArtifactType.model)
+        # the model of another split differs only by its data={hash} dir
+        data_sha256 = self._hash_data_fields(
+            {**self._data_fields(), "active_split": split}
+        )
+        data_dir = f"data={data_sha256}"
+        return current_path.parents[1] / data_dir / current_path.name
 
     def _find_trained_model(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
         """The saved model to load under `split`, a model that never saw its rows unless it's a train set.
@@ -137,18 +176,8 @@ class BacktestModelMixin(BacktestMixin):
             loadable_splits = [("train", fold)]
         else:
             loadable_splits = [split]
-        current_path = self.get_artifact_location(ArtifactType.model)
-
-        def _get_model_path(split: tuple[SplitPart, FoldNum | None]) -> Path:
-            # the model of another split differs only by its data={hash} dir
-            data_sha256 = self._hash_data_fields(
-                {**self._data_fields(), "active_split": split}
-            )
-            data_dir = f"data={data_sha256}"
-            return current_path.parents[1] / data_dir / current_path.name
-
         for loadable_split in loadable_splits:
-            if (model_path := _get_model_path(loadable_split)).exists():
+            if (model_path := self._get_model_path(loadable_split)).exists():
                 return model_path
 
         def _format(split: tuple[SplitPart, FoldNum | None]) -> str:
@@ -162,7 +191,7 @@ class BacktestModelMixin(BacktestMixin):
         trained_splits = [
             saveable_split
             for saveable_split in saveable_splits
-            if _get_model_path(saveable_split).exists()
+            if self._get_model_path(saveable_split).exists()
         ]
         trained = (
             "found models trained on " + ", ".join(map(_format, trained_splits))
@@ -173,7 +202,7 @@ class BacktestModelMixin(BacktestMixin):
         raise FileNotFoundError(
             f"'{self.name}' under engine.use_split({_format(split)}) loads a model trained on "
             + " or ".join(map(_format, loadable_splits))
-            + f", none is saved; {trained}, or pass model.load(artifact_path=...)"
+            + f", none is saved; {trained}, or pass model.load(split=...) or model.load(artifact_path=...)"
         )
 
     @override
