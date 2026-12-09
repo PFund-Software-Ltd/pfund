@@ -46,7 +46,7 @@ class MyModel(pf.Model):
     def _decode(self, data: bytes) -> Any:
         return data
 
-    def _load_model(self, state: Any) -> None:
+    def _restore_state(self, state: Any) -> None:
         pass
 
 
@@ -499,7 +499,20 @@ class TestAddThroughProxyParent:
             resolution="",
             name="lr",
             df_form="wide",
+            load=True,
             ray_actor_options=None,
+        )
+
+    def test_add_model_forwards_load_option(
+        self, proxy: ActorProxy[MyStrategy], actor: Any
+    ):
+        model = LinearRegression()
+
+        proxy.add_model(model, name="lr", load="models/lr.joblib")
+
+        assert (
+            actor._add_component_via_proxy.remote.call_args.kwargs["load"]
+            == "models/lr.joblib"
         )
 
     def test_add_strategy_is_forwarded(self, proxy: ActorProxy[MyStrategy], actor: Any):
@@ -603,3 +616,58 @@ if TYPE_CHECKING:
             strategy_proxy.add_model(LinearRegression(), num_cpus=1),
             ActorProxy[BaseModel],
         )
+
+
+class TestAddModelLoad:
+    @pytest.mark.parametrize(
+        ("load", "expected_arg"),
+        [
+            pytest.param(True, None, id="auto_load_default"),
+            pytest.param(
+                "split=721_1d/train/model.joblib",
+                "split=721_1d/train/model.joblib",
+                id="explicit_path",
+            ),
+        ],
+    )
+    def test_materialize_loads_model_when_enabled(
+        self,
+        engine: TradeEngine,
+        mocker: MockerFixture,
+        load: bool | str,
+        expected_arg: str | None,
+    ):
+        strategy = engine.add_strategy(MyStrategy(), "1m", name="alpha")
+        model = strategy.add_model(MyModel(LinearRegression()), name="lr", load=load)
+        load_mock = mocker.patch.object(model, "load")
+
+        model._materialize()
+
+        load_mock.assert_called_once_with(artifact_path=expected_arg)
+
+    def test_materialize_skips_load_when_disabled(
+        self, engine: TradeEngine, mocker: MockerFixture
+    ):
+        strategy = engine.add_strategy(MyStrategy(), "1m", name="alpha")
+        model = strategy.add_model(MyModel(LinearRegression()), name="lr", load=False)
+        load_mock = mocker.patch.object(model, "load")
+
+        model._materialize()
+
+        load_mock.assert_not_called()
+
+    def test_remote_model_passes_load_through_hydration_lazily(
+        self, engine: TradeEngine, create_actor: Any
+    ):
+        strategy = engine.add_strategy(MyStrategy(), "1m", name="alpha")
+
+        proxy = strategy.add_model(
+            MyModel(LinearRegression()),
+            name="lr",
+            load="split=721_1d/train/model.joblib",
+            num_cpus=1,
+        )
+
+        create_actor.assert_not_called()
+        assert proxy._hydrate_fields is not None
+        assert proxy._hydrate_fields["load"] == "split=721_1d/train/model.joblib"

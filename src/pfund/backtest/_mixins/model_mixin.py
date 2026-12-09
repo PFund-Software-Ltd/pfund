@@ -75,12 +75,7 @@ class BacktestModelMixin(BacktestMixin):
     def _materialize(self):
         # Child models may need their weights to generate signals during build.
         if not self._is_backtestee:
-            try:
-                cast("BaseModel", self).load()
-            except FileNotFoundError:
-                raise FileNotFoundError(
-                    f"No trained model found for model '{self.name}'. "
-                ) from None
+            cast("BaseModel", self)._auto_load_model()
         super()._materialize()
 
     @override
@@ -402,7 +397,7 @@ class BacktestModelMixin(BacktestMixin):
         )
         # like BaseModel.load(): the model's state goes into the model (load_state_dict copies it onto its device),
         # the user gets the rest, and a save() continues from the checkpoint's trained_on
-        model._load_model(checkpoint.pop(model._checkpoint_model_key))
+        model._restore_state(checkpoint.pop(model._checkpoint_model_key))
         from pfund.components.models.model_base import LoadedModelMetadata
 
         model._model_metadata = LoadedModelMetadata(

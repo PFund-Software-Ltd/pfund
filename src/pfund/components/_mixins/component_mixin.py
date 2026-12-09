@@ -3,6 +3,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import polars as pl
     from pfund_blocks.datas import BarData, BaseData, MarketData
     from pfund_blocks.entities.products.product_base import BaseProduct
@@ -193,6 +195,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         resolution: str,
         name: str,
         df_form: Literal["wide", "long"],
+        load: bool | str | Path = True,
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
     ) -> ComponentT | ActorProxy[ComponentT]:
@@ -272,6 +275,12 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                     if component_type == ComponentType.strategy
                     else {}
                 ),
+                # NOTE: only models accept load, see BaseModel._hydrate
+                **(
+                    {"load": load}
+                    if component_type == ComponentType.model
+                    else {}
+                ),
             )
 
         cast("dict[str, Any]", components)[component.name] = component
@@ -307,6 +316,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         resolution: str = "",
         name: str = "",
         df_form: Literal["wide", "long"] = "wide",
+        load: bool | str | Path = True,
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
     ) -> ActorProxy[ModelT]: ...
@@ -319,6 +329,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         resolution: str = "",
         name: str = "",
         df_form: Literal["wide", "long"] = "wide",
+        load: bool | str | Path = True,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: float,
@@ -333,6 +344,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         resolution: str = "",
         name: str = "",
         df_form: Literal["wide", "long"] = "wide",
+        load: bool | str | Path = True,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: None = None,
@@ -347,6 +359,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         resolution: str = "",
         name: str = "",
         df_form: Literal["wide", "long"] = "wide",
+        load: bool | str | Path = True,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: float,
@@ -361,6 +374,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         resolution: str = "",
         name: str = "",
         df_form: Literal["wide", "long"] = "wide",
+        load: bool | str | Path = True,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: None = None,
@@ -373,6 +387,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         resolution: str = "",
         name: str = "",
         df_form: Literal["wide", "long"] = "wide",
+        load: bool | str | Path = True,
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
     ) -> ModelT | ActorProxy[ModelT] | BaseModel:
@@ -385,6 +400,9 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                 component's resolution when omitted.
             name: Optional name for the model.
             df_form: DataFrame layout used by the model.
+            load: Whether to auto-load saved weights during build (True), skip
+                auto-loading (False), or load from an explicit artifact_path.
+                Ignored if ``model`` is already an ActorProxy.
             ray_actor_options: Options passed to the Ray actor.
             ray_kwargs: Ray actor constructor arguments. Providing these runs the
                 model remotely.
@@ -399,6 +417,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             resolution=resolution,
             name=name,
             df_form=df_form,
+            load=load,
             ray_actor_options=ray_actor_options,
             **ray_kwargs,
         )

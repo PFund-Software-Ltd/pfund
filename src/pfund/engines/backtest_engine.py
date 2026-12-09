@@ -306,6 +306,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
                 resolution=resolution,
                 name=name,
                 df_form=df_form,
+                load=False,
             ),
         )
         cast("BacktestMixin", model).set_as_backtestee()

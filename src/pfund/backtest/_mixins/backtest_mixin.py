@@ -321,6 +321,7 @@ class BacktestMixin(ComponentMixin):
         resolution: str,
         name: str,
         df_form: Literal["wide", "long"],
+        load: bool | str | Path = True,
         # NOTE: ray args are ignored in backtesting, components always run locally
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
@@ -351,6 +352,7 @@ class BacktestMixin(ComponentMixin):
                 resolution=resolution,
                 name=name,
                 df_form=df_form,
+                load=load,
             ),
         )
 

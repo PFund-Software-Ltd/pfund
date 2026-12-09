@@ -108,7 +108,7 @@ class JAXModel(BaseModel):
 
     def _decode(self, data: bytes) -> Any:
         if self._is_equinox():
-            # equinox deserialises leaves INTO the current model as the template, see _load_model()
+            # equinox deserialises leaves INTO the current model as the template, see _restore_state()
             return data
 
         from flax.traverse_util import unflatten_dict
@@ -116,7 +116,7 @@ class JAXModel(BaseModel):
 
         return unflatten_dict({tuple(k.split("/")): v for k, v in load(data).items()})
 
-    def _load_model(self, state: Any) -> None:
+    def _restore_state(self, state: Any) -> None:
         if self._is_equinox():
             import equinox as eqx
 
@@ -133,14 +133,14 @@ class JAXModel(BaseModel):
 
     def _encode_checkpoint(self, checkpoint: dict[str, Any]) -> bytes:
         # the user's dict (optimizer, epoch, ...) plus the model's state, which pfund saves and
-        # restores itself: load_checkpoint() pops it and passes it to _load_model()
+        # restores itself: load_checkpoint() pops it and passes it to _restore_state()
         key = self._checkpoint_model_key
         if key in checkpoint:
             raise ValueError(
                 f"checkpoint key {key!r} is reserved: pfund saves the model's state itself, "
                 + "pass only the rest, e.g. {'epoch': ..., 'opt_state': opt_state}"
             )
-        # the decoded form is what _load_model() takes: serialised leaves for equinox, variables for flax
+        # the decoded form is what _restore_state() takes: serialised leaves for equinox, variables for flax
         return pickle.dumps({key: self._decode(self._encode()), **checkpoint})
 
     def _decode_checkpoint(

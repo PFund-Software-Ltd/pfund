@@ -71,7 +71,7 @@ class TestEncodeDecode:
         self, model: SKLearnModel[LinearRegression], X: pl.DataFrame
     ):
         target = SKLearnModel(LinearRegression())
-        target._load_model(model._decode(model._encode()))
+        target._restore_state(model._decode(model._encode()))
         assert target.model is not model.model
         np.testing.assert_allclose(target.model.coef_, model.model.coef_)
         np.testing.assert_allclose(target.predict(X), model.predict(X))
@@ -82,5 +82,5 @@ class TestEncodeDecode:
         # load() gives back what was saved, a changed setup is warned by the stale check, not here
         # typed as any estimator: loading another class is the point of this test
         target: SKLearnModel = SKLearnModel(RandomForestRegressor(n_estimators=2))
-        target._load_model(model._decode(model._encode()))
+        target._restore_state(model._decode(model._encode()))
         assert isinstance(target.model, LinearRegression)

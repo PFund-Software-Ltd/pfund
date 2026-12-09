@@ -101,7 +101,7 @@ class TestPredict:
 class TestEncodeDecode:
     def test_weights_round_trip(self):
         source, target = PyTorchModel(nn.Linear(2, 1)), PyTorchModel(nn.Linear(2, 1))
-        target._load_model(source._decode(source._encode()))
+        target._restore_state(source._decode(source._encode()))
         assert torch.equal(source.model.weight, target.model.weight)
         assert torch.equal(source.model.bias, target.model.bias)
 
@@ -109,7 +109,7 @@ class TestEncodeDecode:
         source, target = PyTorchModel(TiedModel()), PyTorchModel(TiedModel())
         state = source._decode(source._encode())
         assert set(state) == {"emb.weight"}
-        target._load_model(state)
+        target._restore_state(state)
         assert torch.equal(source.model.emb.weight, target.model.emb.weight)
         assert target.model.head.weight is target.model.emb.weight
 
@@ -124,19 +124,19 @@ class TestEncodeDecode:
     def test_missing_key_is_rejected(self):
         model = PyTorchModel(nn.Linear(2, 1))
         with pytest.raises(RuntimeError, match=r"missing keys: \['bias'\]"):
-            model._load_model({"weight": torch.zeros(1, 2)})
+            model._restore_state({"weight": torch.zeros(1, 2)})
 
     def test_unexpected_key_is_rejected(self):
         model = PyTorchModel(nn.Linear(2, 1, bias=False))
         state = {"weight": torch.zeros(1, 2), "bias": torch.zeros(1)}
         with pytest.raises(RuntimeError, match=r"unexpected keys: \['bias'\]"):
-            model._load_model(state)
+            model._restore_state(state)
 
     def test_shape_mismatch_is_rejected(self):
         model = PyTorchModel(nn.Linear(2, 1))
         state = {"weight": torch.zeros(3, 2), "bias": torch.zeros(3)}
         with pytest.raises(RuntimeError, match="does not match the current model"):
-            model._load_model(state)
+            model._restore_state(state)
 
     def test_untied_model_cannot_skip_a_key_by_another_models_tie(self):
         # only the target model's own ties may be missing: an untied model still needs every key
@@ -148,7 +148,7 @@ class TestEncodeDecode:
 
         source, target = PyTorchModel(TiedModel()), PyTorchModel(Untied())
         with pytest.raises(RuntimeError, match=r"missing keys: \['head.weight'\]"):
-            target._load_model(source._decode(source._encode()))
+            target._restore_state(source._decode(source._encode()))
 
 
 class TestCheckpoint:
@@ -167,7 +167,7 @@ class TestCheckpoint:
     def test_tied_model_checkpoint_loads_back(self):
         source, target = PyTorchModel(TiedModel()), PyTorchModel(TiedModel())
         checkpoint = source._decode_checkpoint(source._encode_checkpoint({}))
-        target._load_model(checkpoint.pop(source._checkpoint_model_key))
+        target._restore_state(checkpoint.pop(source._checkpoint_model_key))
         assert torch.equal(source.model.emb.weight, target.model.emb.weight)
         assert target.model.head.weight is target.model.emb.weight
 

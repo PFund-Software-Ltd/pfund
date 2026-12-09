@@ -1262,7 +1262,7 @@ class TestTrainedOnProperty:
             split_model._feed, "load_artifact", return_value=(b"model", metadata)
         )
         mocker.patch.object(split_model, "_decode")
-        mocker.patch.object(split_model, "_load_model")
+        mocker.patch.object(split_model, "_restore_state")
         mocker.patch.object(split_model, "_encode", return_value=b"model")
 
         # a path: after build, load() needs a split or a path
@@ -1284,13 +1284,66 @@ class TestSaveIsBacktestOnly:
             pytest.param(
                 lambda model: model.load_checkpoint(step=1), id="load_checkpoint"
             ),
+            pytest.param(
+                lambda model: model.load(split="train"), id="load_with_split"
+            ),
         ],
     )
     def test_raises_outside_the_backtest_engine(self, call: Callable[[Any], Any]):
         # not adopted by a BacktestEngine, e.g. a model under a TradeEngine
         model = _SplitModel(LinearRegression())
 
-        with pytest.raises(
-            RuntimeError, match="only available under the BacktestEngine"
-        ):
+        with pytest.raises(RuntimeError, match="only available in backtesting"):
             call(model)
+
+
+class TestBacktestModelAutoLoad:
+    def test_top_level_backtestee_sets_auto_load_false(self, engine: BacktestEngine):
+        model = engine.add_model(_SplitModel(LinearRegression()), "1d")
+
+        assert model._auto_load is False
+
+    def test_child_model_skips_load_when_load_false(
+        self, strategy: Any, mocker: MockerFixture
+    ):
+        child = strategy.add_model(
+            _SplitModel(LinearRegression()), name="child", load=False
+        )
+        load_mock = mocker.patch.object(child, "load")
+        mocker.patch("pfund.backtest._mixins.backtest_mixin.BacktestMixin._materialize")
+
+        child._materialize()
+
+        load_mock.assert_not_called()
+
+    def test_child_model_passes_explicit_artifact_path_to_load(
+        self, strategy: Any, mocker: MockerFixture
+    ):
+        child = strategy.add_model(
+            _SplitModel(LinearRegression()),
+            name="child",
+            load="split=721_1d/trainval/model.joblib",
+        )
+        load_mock = mocker.patch.object(child, "load")
+        mocker.patch("pfund.backtest._mixins.backtest_mixin.BacktestMixin._materialize")
+
+        child._materialize()
+
+        load_mock.assert_called_once_with(
+            artifact_path="split=721_1d/trainval/model.joblib"
+        )
+
+    def test_child_model_preserves_missing_explicit_artifact_path_error(
+        self, strategy: Any, mocker: MockerFixture
+    ):
+        child = strategy.add_model(
+            _SplitModel(LinearRegression()),
+            name="child",
+            load="/missing/model.joblib",
+        )
+        mocker.patch.object(
+            child, "load", side_effect=FileNotFoundError("/missing/model.joblib")
+        )
+
+        with pytest.raises(FileNotFoundError, match="/missing/model.joblib"):
+            child._materialize()

@@ -108,7 +108,7 @@ class PyTorchModel[UnderlyingModelT: nn.Module = nn.Module](
     def _decode(self, data: bytes) -> dict[str, Tensor]:
         return safetensors.torch.load(data)
 
-    def _load_model(self, state: dict[str, Any]) -> None:
+    def _restore_state(self, state: dict[str, Any]) -> None:
         # frame torch's raw load error so architecture drift reads as a
         # pfund message instead of a bare "Missing key(s) in state_dict"
         error_msg = (

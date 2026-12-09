@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast, override
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -11,11 +11,16 @@ if TYPE_CHECKING:
     from flax import linen
     from jax import Array
     from numpy.typing import NDArray
+    from pfund_blocks.resolution import Resolution
     from sklearn.base import BaseEstimator
     from torch import Tensor
 
     from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
     from pfund.backtest._mixins.model_mixin import TrainedOn
+    from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart
+    from pfund.engines.contexts.base_engine_context import BaseEngineContext
+    from pfund.enums import RunMode
+    from pfund.typing import ComponentName
 
     type UnderlyingModel = nn.Module | BaseEstimator | linen.Module | eqx.Module
     # what predict() returns, converted to signals by to_signals()
@@ -35,7 +40,14 @@ from pfund.signals import Signals
 
 
 def _get_caller_source_file_path() -> str | None:
-    """Return the first caller source file outside pfund itself."""
+    """Walks up the call stack and returns the file of the first caller outside `pfund/`.
+
+    Used when a built-in adapter is instantiated directly (e.g. `pf.PyTorchModel(net)`) or via
+    auto-wrapping (`engine.add_model(LinearRegression())`), where `inspect.getsourcefile(type(self))`
+    would otherwise resolve to pfund's own adapter file instead of the user's script.
+    Returns None if that caller's file isn't on disk (e.g. a REPL or notebook cell):
+    the walk stops there, frames above it are the REPL's / notebook's own code, not the user's.
+    """
     import inspect
     from pathlib import Path
 
@@ -45,11 +57,8 @@ def _get_caller_source_file_path() -> str | None:
         frame = frame.f_back if frame is not None else None
         while frame is not None:
             source_file_path = Path(frame.f_code.co_filename).resolve()
-            if (
-                not source_file_path.is_relative_to(pfund_package_path)
-                and source_file_path.is_file()
-            ):
-                return str(source_file_path)
+            if not source_file_path.is_relative_to(pfund_package_path):
+                return str(source_file_path) if source_file_path.is_file() else None
             frame = frame.f_back
     finally:
         del frame
@@ -92,6 +101,8 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         self._trained_on: list[TrainedOn] = []
         # metadata of the model or checkpoint load() / load_checkpoint() read, None if nothing was loaded
         self._model_metadata: LoadedModelMetadata | None = None
+        # whether _materialize() auto-loads the model (True), skips loading (False), or loads an artifact_path
+        self._auto_load: bool | str | Path = True
         self.model = model
         # Built-in adapters otherwise resolve their source artifact to this
         # pfund file. Capture the user's construction site here so both
@@ -182,8 +193,15 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         """
         torch = sys.modules.get("torch")
         is_tensor = torch is not None and isinstance(pred, torch.Tensor)
-        # np.asarray() normalizes JAX/other array-likes; no copy if already ndarray
-        pred = pred.detach().cpu().numpy() if is_tensor else np.asarray(pred)
+        if is_tensor:
+            pred = pred.detach().cpu()
+            # numpy has no bfloat16, .numpy() raises on it
+            if pred.dtype == torch.bfloat16:
+                pred = pred.float()
+            pred = pred.numpy()
+        else:
+            # np.asarray() normalizes JAX/other array-likes; no copy if already ndarray
+            pred = np.asarray(pred)
         if pred.ndim == 0:
             raise ValueError(
                 f"{self.name} predict() returned a scalar; "
@@ -219,8 +237,38 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         return [*super()._get_source_classes(), *type(self.model).__mro__]
 
     @override
+    def _hydrate(
+        self,
+        name: ComponentName,
+        run_mode: RunMode,
+        resolution: Resolution | str,
+        engine_context: BaseEngineContext[Any],
+        df_form: Literal["wide", "long"],
+        load: bool | str | Path = True,
+    ) -> None:
+        """
+        Args:
+            load: Whether _materialize() auto-loads the model (True), skips loading (False),
+                or loads from an explicit artifact_path. Passed through hydration so that an
+                ActorProxy applies it only when its actor is created.
+        """
+        super()._hydrate(
+            name=name,
+            run_mode=run_mode,
+            resolution=resolution,
+            engine_context=engine_context,
+            df_form=df_form,
+        )
+        self._auto_load = load
+
+    def _auto_load_model(self) -> None:
+        if self._auto_load is not False:
+            artifact_path = None if self._auto_load is True else self._auto_load
+            self.load(artifact_path=artifact_path)
+
+    @override
     def _materialize(self):
-        self.load()
+        self._auto_load_model()
         super()._materialize()
 
     def to_dict(self) -> dict[str, Any]:
@@ -237,20 +285,32 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         """The model's state from the bytes _encode() produced, e.g. a state_dict, without loading it."""
 
     @abstractmethod
-    def _load_model(self, state: Any) -> None:
-        """Loads a decoded state into the model, e.g. load_state_dict()."""
+    def _restore_state(self, state: Any) -> None:
+        """Restores a decoded state into the model, e.g. load_state_dict()."""
 
-    def load(self, artifact_path: str | Path | None = None) -> None:
+    def load(
+        self,
+        artifact_path: str | Path | None = None,
+        *,
+        split: SplitPart | tuple[SplitPart, FoldNum | None] | None = None,
+    ) -> None:
         """Loads the saved model's weights and what it was trained on, the loaded file is logged by load_artifact().
 
         Args:
             artifact_path: the model file to load, e.g. one trained on another data selection.
                 An absolute path, or one relative to the component's dir (<...>/runs/<env>/<project>/<run>/models/<name>),
                 e.g. "split=721_1d/train/model.safetensors". None loads the model saved under the current split.
+            split: backtest-only, see BacktestModelMixin.load(). Raises RuntimeError outside the BacktestEngine.
 
         Raises:
+            RuntimeError: split was passed outside the BacktestEngine.
             FileNotFoundError: no model is stored at the path, with its full path.
         """
+        if split is not None:
+            raise self._backtest_only_error(
+                "load(split=...)",
+                reason="dataset splits only exist in backtesting; pass artifact_path=... instead",
+            )
         data, metadata = self._feed.load_artifact(
             self, ArtifactType.model, artifact_path=artifact_path, include_metadata=True
         )
@@ -265,7 +325,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 f"'{self.name}' saved model is stale: {reason}; "
                 + "retrain and save() it if the change affects the model"
             )
-        self._load_model(self._decode(data))
+        self._restore_state(self._decode(data))
         self._model_metadata = LoadedModelMetadata(
             # re-encoded, not the file's bytes: e.g. joblib doesn't reproduce an sklearn model's bytes after a load
             sha256=hashlib.sha256(self._encode()).hexdigest(),
@@ -284,9 +344,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         """
         return self._trained_on
 
-    # NOTE: training happens only under the BacktestEngine, where the engine records what the model is
-    # trained on (see trained_on), so saving is backtest only: BacktestModelMixin overrides these.
-    # They are declared here, so a model's type (e.g. MyModel(pf.SKLearnModel)) still has them.
+    # -------Methods for backtesting only, defined only for better type hinting-------
     def save(self) -> None:
         """Persists the trained model, see BacktestModelMixin.save()."""
         raise self._backtest_only_error("save()")
@@ -305,8 +363,13 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         """Reads back a training checkpoint, see BacktestModelMixin.load_checkpoint()."""
         raise self._backtest_only_error("load_checkpoint()")
 
-    def _backtest_only_error(self, method: str) -> RuntimeError:
+    def _backtest_only_error(
+        self, method: str, reason: str | None = None
+    ) -> RuntimeError:
+        default_reason = (
+            "models are trained there, where what they are trained on is recorded; "
+            + "other engines only load them"
+        )
         return RuntimeError(
-            f"'{self.name}'.{method} is only available under the BacktestEngine: models are trained there, "
-            + "where what they are trained on is recorded; other engines only load them"
+            f"'{self.name}'.{method} is only available in backtesting: {reason or default_reason}"
         )

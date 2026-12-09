@@ -42,5 +42,5 @@ class SKLearnModel[UnderlyingModelT: BaseEstimator = BaseEstimator](
     def _decode(self, data: bytes) -> UnderlyingModelT:
         return joblib.load(io.BytesIO(data))
 
-    def _load_model(self, state: UnderlyingModelT) -> None:
+    def _restore_state(self, state: UnderlyingModelT) -> None:
         self.model = state
