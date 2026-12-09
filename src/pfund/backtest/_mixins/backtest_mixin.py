@@ -220,10 +220,22 @@ class BacktestMixin(ComponentMixin):
         Args:
             data: a DataFrame, Series, or ndarray row-aligned 1:1 with this component's whole trading df.
         """
-        from pfund.backtest.cv.indexing import validate_aligned
+        from pfund.backtest.cv.indexing import row_count, validate_aligned
 
         part, fold = self.context.active_split
-        validate_aligned(data, self._get_trading_df())
+        try:
+            validate_aligned(data, self._get_trading_df())
+        except ValueError as err:
+            if (
+                self._unsplit_trading_df is not None
+                and "row-aligned" in str(err)
+                and row_count(data) == len(self.get_df(kind="trading"))
+            ):
+                raise ValueError(
+                    f"{err} (which matches the active {part!r} split; "
+                    + "data built inside engine.use_split() is already split and doesn't need apply_split())"
+                ) from None
+            raise
         split_data = self._take_split(data, part, fold)
         # use_split() has already rejected an empty split part
         assert split_data is not None
@@ -245,7 +257,7 @@ class BacktestMixin(ComponentMixin):
         in_fold = "" if fold is None else f" (fold {fold})"
         self.logger.warning(
             f"{self.name}.X now only holds the {part!r} set{in_fold}",
-            style=TextStyle.BOLD + RichColor.YELLOW,
+            style=TextStyle.BOLD + RichColor.MAGENTA,
         )
         for component in self.components:
             # components always run locally in backtesting, never as ActorProxy

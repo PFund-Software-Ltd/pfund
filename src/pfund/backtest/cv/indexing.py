@@ -26,7 +26,7 @@ def validate_aligned(data: SplittableData, reference: IntoDataFrame) -> None:
     n_data = row_count(data)
     if n_data != n_ref:
         raise ValueError(
-            "`data` must be row-aligned 1:1 with the component's trading df "
+            "`data` must be row-aligned 1:1 with the component's unsplit trading df "
             + f"({n_ref} rows), but got {n_data} rows"
         )
 

@@ -1117,7 +1117,7 @@ class TestApplySplit:
     ):
         with (
             split_engine.use_split("train"),
-            pytest.raises(ValueError, match="row-aligned"),
+            pytest.raises(ValueError, match="already split"),
         ):
             split_model.apply_split(pl.Series("y", list(range(7))))
 
