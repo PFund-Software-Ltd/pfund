@@ -186,7 +186,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
     ) -> Path:
         """The file of the component's bytes artifact (source, model, checkpoint) of its current split.
 
-        Used by the component only, see ArtifactMixin.get_artifact_location().
+        Used by the component only, see ArtifactMixin._get_artifact_location().
         """
         artifact_type = ArtifactType(artifact_type.lower())
         self._validate_inputs(component, artifact_type, checkpoint_step)

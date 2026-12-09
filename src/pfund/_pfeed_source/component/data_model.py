@@ -148,7 +148,7 @@ class DataArtifact(DatasetArtifact):
 
     @property
     def artifact_dir(self) -> Path:
-        """e.g. .../models/TestModel/split=721_1d/train/mode=vectorized/trading_df, see ArtifactMixin._get_artifact_dirs()."""
+        """e.g. .../models/TestModel/split=721_1d/train/trading_df, see ArtifactMixin._get_artifact_dirs()."""
         return self.component_path.joinpath(
             *self.component._get_artifact_dirs(self.artifact_type).values(),
             self.TRADING_DF_DIR_NAME,

@@ -11,6 +11,7 @@ if TYPE_CHECKING:
         PFundComponentDataModel,
         SourceArtifact,
     )
+    from pfund.backtest._mixins.backtest_mixin import BacktestMixin
     from pfund.components.models.model_base import BaseModel
     from pfund.typing import Component
 
@@ -26,6 +27,7 @@ from pfeed.base.data_handler import BaseDataMetadata
 from pfeed.enums import DataLayer
 from pfeed.io.base_io import BaseIO, DatasetKey
 from pfeed.io.blob_io import BlobIO
+from pfund_blocks.enums.env import Environment
 from pfund_kit.utils.temporal import get_utc_now
 from pydantic import Field
 
@@ -177,9 +179,9 @@ class PFundComponentDataHandler(
                                                 step=0/
                                                     _pfeed_metadata.json
                                                     checkpoint.pth
-                                            mode=<backtest mode>/  (e.g. mode=vectorized)
-                                                trading_df/  (the component's own DuckLakeIO of this split and mode,
-                                                              catalog pfeed.db + data/ inside, see TradingStore.datalake)
+                                            trading_df/  (the component's own DuckLakeIO of this split,
+                                                          catalog pfeed.db + data/ inside, see TradingStore.datalake;
+                                                          table name is scoped by backtest mode in backtesting)
                                 Outside backtesting there's no split, the model, checkpoints/ and trading_df/ are in the component's dir.
     """
 
@@ -285,8 +287,12 @@ class PFundComponentDataHandler(
         }
         # bytes artifacts may be scoped into subdirs (e.g. per split in backtesting, see ArtifactMixin._get_artifact_dirs).
         # NOTE: the blob IO has plain dataset dirs, so each value is the dir name itself, e.g. "split=721_1d".
-        # the data artifact (trading_df) is already in those dirs: its IO is the datalake, see TradingStore.datalake
-        if data_model.artifact_type != ArtifactType.data:
+        # the data artifact (trading_df) is already in those dirs: its IO is the datalake, see TradingStore.datalake;
+        # in backtesting, its table name is scoped by backtest mode so vectorized and event-driven share the split's DuckLake.
+        if data_model.artifact_type == ArtifactType.data:
+            if data_model.env == Environment.BACKTEST:
+                name["mode"] = cast("BacktestMixin", component).backtest_mode.lower()
+        else:
             name |= component._get_artifact_dirs(data_model.artifact_type)
         # source is a file of the component's dir, the model a file of its split dir (see _blob_file_name()),
         # checkpoints are their own dataset in the split dir's checkpoints/ dir, partitioned by step
@@ -523,7 +529,7 @@ class PFundComponentDataHandler(
             is_split_dirs = (
                 len(split_dirs) in (2, 3)
                 and split_dirs[0].startswith("split=")
-                and not split_dirs[1].startswith(("split=", "fold=", "mode="))
+                and not split_dirs[1].startswith(("split=", "fold="))
                 and (len(split_dirs) == 2 or split_dirs[2].startswith("fold="))
             )
             if not is_split_dirs:

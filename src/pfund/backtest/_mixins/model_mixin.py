@@ -140,7 +140,7 @@ class BacktestModelMixin(BacktestMixin):
 
     def _get_model_path(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
         """Where the model saved under `split` of the current data setup is stored, whether or not it exists."""
-        current_path = self.get_artifact_location(ArtifactType.model)
+        current_path = self._get_artifact_location(ArtifactType.model)
         # the model of another split differs only by its split dirs
         component_dir = current_path.parents[len(self._get_split_dirs())]
         return component_dir.joinpath(

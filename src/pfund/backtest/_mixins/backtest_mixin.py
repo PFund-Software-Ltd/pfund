@@ -313,10 +313,7 @@ class BacktestMixin(ComponentMixin):
     def _get_artifact_dirs(self, artifact_type: ArtifactType) -> dict[str, str]:
         if artifact_type == ArtifactType.source:
             return {}
-        dirs = self._get_split_dirs()
-        if artifact_type == ArtifactType.data:
-            dirs["mode"] = f"mode={self.backtest_mode.lower()}"
-        return dirs
+        return self._get_split_dirs()
 
     @override
     def _add_component[ComponentT: Component](
@@ -475,12 +472,12 @@ class BacktestMixin(ComponentMixin):
     def _log_artifact(
         self, artifact_type: ArtifactType, checkpoint_step: int | None = None
     ) -> None:
-        """Logs the artifact just written to the engine's mtflow run, see get_artifact_spec().
+        """Logs the artifact just written to the engine's mtflow run, see _get_artifact_spec().
 
         A no-op without an mtflow run, e.g. in a Ray chunk worker, see BacktestEngineContext.mtflow_run.
         """
         if (run := self.context.mtflow_run) is not None:
-            run.log_artifact(**self.get_artifact_spec(artifact_type, checkpoint_step))
+            run.log_artifact(**self._get_artifact_spec(artifact_type, checkpoint_step))
 
     def _use_artifact(
         self,
@@ -489,14 +486,14 @@ class BacktestMixin(ComponentMixin):
         checkpoint_step: int | None = None,
     ) -> None:
         """Links the engine's mtflow run to the run that logged the bytes artifact loaded from `artifact_path`,
-        e.g. a model trained in run_001, see get_artifact_producer() and MTFlowRun.use_artifact().
+        e.g. a model trained in run_001, see _get_artifact_producer() and MTFlowRun.use_artifact().
 
         A no-op without an mtflow run or artifact_path, or if the file is of another env or project, or of this run.
         """
         run = self.context.mtflow_run
         if run is None or artifact_path is None:
             return
-        producer = self.get_artifact_producer(
+        producer = self._get_artifact_producer(
             artifact_type, artifact_path, checkpoint_step
         )
         # a run is only linked to another run of its own env and project, see MTFlowRun.use_artifact()

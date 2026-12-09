@@ -94,7 +94,7 @@ ducklake = create_table_io_command(
             "--split-dir",
             default=None,
             help="The dirs between the component's dir and its trading_df in backtesting, "
-            + "e.g. split=721_1d/train/mode=vectorized, none outside backtesting",
+            + "e.g. split=721_1d/train, none outside backtesting",
         ),
     ),
 )

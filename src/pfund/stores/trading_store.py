@@ -14,9 +14,6 @@ if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_model import DataArtifact
     from pfund.typing import ColumnName, Component
 
-    # a component's artifact subdirs for its data artifact, see ArtifactMixin._get_artifact_dirs()
-    type ArtifactDirs = tuple[str, ...]
-
 import datetime
 
 import polars as pl
@@ -36,8 +33,8 @@ class TradingStore:
         self._df: pl.DataFrame | None = None
         # child components signals = component's feature columns
         self._features: dict[ColumnName, Any] = {}
-        # one datalake per split and backtest mode, keyed by their dirs, see datalake
-        self._datalakes: dict[ArtifactDirs, TableIO] = {}
+        # one datalake per artifact dir, keyed by DataArtifact.artifact_dir, see datalake
+        self._datalakes: dict[Path, TableIO] = {}
         # builds the datalake of a split from its DataArtifact.artifact_dir, set by setup_lakehouse()
         self._datalake_factory: Callable[[Path], TableIO] | None = None
         self._blob_io: BlobIO | None = None
@@ -48,21 +45,18 @@ class TradingStore:
 
     @property
     def datalake(self) -> TableIO:
-        """The datalake of the component's current split, e.g. its split=721_1d/train/mode=vectorized/trading_df dir.
+        """The datalake of the component's current split, e.g. its split=721_1d/train/trading_df dir.
 
         The split changes with engine.use_split(), so the datalake isn't fixed:
         it's resolved on each access, and built once per split.
         """
         assert self._datalake_factory is not None, "lakehouse has not been set up"
         component = self._component
-        artifact_dirs = tuple(
-            component._get_artifact_dirs(ArtifactType.data).values()
-        )
-        if artifact_dirs not in self._datalakes:
-            data_model = component._feed.create_data_model(component, ArtifactType.data)
-            artifact_dir = cast("DataArtifact", data_model).artifact_dir
-            self._datalakes[artifact_dirs] = self._datalake_factory(artifact_dir)
-        return self._datalakes[artifact_dirs]
+        data_model = component._feed.create_data_model(component, ArtifactType.data)
+        artifact_dir = cast("DataArtifact", data_model).artifact_dir
+        if artifact_dir not in self._datalakes:
+            self._datalakes[artifact_dir] = self._datalake_factory(artifact_dir)
+        return self._datalakes[artifact_dir]
 
     @property
     def blob_io(self) -> BlobIO:
@@ -75,7 +69,7 @@ class TradingStore:
         Called after the component's name is final, it is in the datalake's path:
         - <lakehouse_path>/<PFundBaseDataModel.RUNS_DIR_NAME>: the blob IO, with plain dataset dirs, i.e. runs/BACKTEST/...
         - <lakehouse_path>/<DataArtifact.artifact_dir>: the component's datalake of a split,
-          e.g. <component_path>/split=721_1d/train/mode=vectorized/trading_df
+          e.g. <component_path>/split=721_1d/train/trading_df
         lakehouse_path is the context's, see BaseEngineContext._resolve_lakehouse_path().
         """
         import posixpath

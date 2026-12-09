@@ -147,7 +147,7 @@ class ArtifactMixin:
             "source_sha256": self._source_sha256,
         }
 
-    def get_artifact_location(
+    def _get_artifact_location(
         self, artifact_type: ArtifactType | str, checkpoint_step: int | None = None
     ) -> Path:
         """Where the component's artifact is stored, also callable through ActorProxy.
@@ -166,12 +166,12 @@ class ArtifactMixin:
             cast("Component", self), artifact_type, checkpoint_step=checkpoint_step
         )
 
-    def get_artifact_spec(
+    def _get_artifact_spec(
         self, artifact_type: ArtifactType | str, checkpoint_step: int | None = None
     ) -> dict[str, Any]:
         """What to log for the artifact to an mtflow run, the kwargs of MTFlowRun.log_artifact(), also callable through ActorProxy.
 
-        Named e.g. "models.lgbm.model", referenced by its path, see get_artifact_location().
+        Named e.g. "models.lgbm.model", referenced by its path, see _get_artifact_location().
         Its digest is the artifact's stamp, so it gets a new version exactly when pfund would consider it stale.
         The source artifact carries the component's metadata.json, shown on its version's page.
 
@@ -184,7 +184,7 @@ class ArtifactMixin:
         artifact_type = ArtifactType(artifact_type.lower())
         stamp: dict[str, Any] = self.get_artifact_stamp()
         metadata = None
-        # source.py and metadata.json are per run; other artifacts may be scoped into subdirs (e.g. per split / mode)
+        # source.py and metadata.json are per run; other artifacts may be scoped into subdirs (e.g. per split)
         if artifact_type == ArtifactType.source:
             metadata = component._feed.load_metadata(cast("Component", self))
         elif artifact_dirs := self._get_artifact_dirs(artifact_type):
@@ -199,13 +199,13 @@ class ArtifactMixin:
         return {
             "name": f"{component.component_type.to_plural()}.{component.name}.{artifact_type}",
             "type": str(artifact_type),
-            "path": self.get_artifact_location(artifact_type, checkpoint_step),
+            "path": self._get_artifact_location(artifact_type, checkpoint_step),
             "description": docstring.split("\n", 1)[0],
             "metadata": metadata,
             "digest": hashlib.sha256(stable_dumps(stamp).encode()).hexdigest(),
         }
 
-    def get_artifact_producer(
+    def _get_artifact_producer(
         self,
         artifact_type: ArtifactType | str,
         artifact_path: str | Path,
