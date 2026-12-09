@@ -88,11 +88,11 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
 
     def __init__(self, model: UnderlyingModelT, *args: Any, **kwargs: Any):
         self.__mixin_post_init__(ComponentType.model, model, *args, **kwargs)
-        self.model: UnderlyingModelT = model
         # what the saved model was trained on, oldest first, set by load() and save(), see trained_on
         self._trained_on: list[TrainedOn] = []
         # metadata of the model or checkpoint load() / load_checkpoint() read, None if nothing was loaded
         self._model_metadata: LoadedModelMetadata | None = None
+        self.model = model
         # Built-in adapters otherwise resolve their source artifact to this
         # pfund file. Capture the user's construction site here so both
         # PyTorchModel(model) and automatic wrapping retain user provenance.
@@ -102,6 +102,21 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         ):
             self._set_source_file_path(source_file_path)
         self._assert_no_model_method_collisions()
+
+    @property
+    def model(self) -> UnderlyingModelT:
+        return self._model
+
+    @model.setter
+    def model(self, model: UnderlyingModelT) -> None:
+        """Swaps the underlying model, e.g. a fresh one per fold: pfund knows nothing of its training,
+        so what a load() / load_checkpoint() recorded is cleared, the next save() starts its trained_on afresh.
+
+        Those loads set their metadata after putting the model in, so it isn't cleared by them.
+        """
+        self._model: UnderlyingModelT = model
+        self._model_metadata = None
+        self._trained_on = []
 
     def _assert_no_model_method_collisions(self) -> None:
         import inspect
@@ -144,7 +159,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         # accessed before they're set on self.
         if name.startswith("_"):
             raise AttributeError(name)
-        model = self.__dict__.get("model")
+        model = self.__dict__.get("_model")
         if model is None:
             # NOT self.name: _name may be unset too (e.g. mid-unpickle), and self.name would recurse back here
             raise AttributeError(f"'{type(self).__name__}' has no attribute '{name}'")
