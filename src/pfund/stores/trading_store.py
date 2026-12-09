@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_model import DataArtifact
     from pfund.typing import ColumnName, Component
 
-    # a component's split and mode dirs, see ArtifactMixin._get_split_dirs() and _get_mode_dirs()
+    # a component's artifact subdirs for its data artifact, see ArtifactMixin._get_artifact_dirs()
     type ArtifactDirs = tuple[str, ...]
 
 import datetime
@@ -55,9 +55,8 @@ class TradingStore:
         """
         assert self._datalake_factory is not None, "lakehouse has not been set up"
         component = self._component
-        artifact_dirs = (
-            *component._get_split_dirs().values(),
-            *component._get_mode_dirs().values(),
+        artifact_dirs = tuple(
+            component._get_artifact_dirs(ArtifactType.data).values()
         )
         if artifact_dirs not in self._datalakes:
             data_model = component._feed.create_data_model(component, ArtifactType.data)

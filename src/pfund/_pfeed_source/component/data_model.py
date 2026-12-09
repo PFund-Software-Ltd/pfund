@@ -124,15 +124,6 @@ class DatasetArtifact(PFundComponentDataModel):
 
     Metadata: ClassVar[type[ArtifactMetadata]] = DatasetArtifactMetadata
 
-    @property
-    def split_dir_path(self) -> Path:
-        """The dir of the component's split in use, e.g. .../models/TestModel/split=721_1d/train,
-        the component's dir outside backtesting, see ArtifactMixin._get_split_dirs().
-
-        One dir per split, so e.g. each cross-validation fold keeps its own trading df, model and checkpoints.
-        """
-        return self.component_path.joinpath(*self.component._get_split_dirs().values())
-
 
 class ModelArtifact(DatasetArtifact):
     Metadata: ClassVar[type[ArtifactMetadata]] = ModelArtifactMetadata
@@ -157,7 +148,8 @@ class DataArtifact(DatasetArtifact):
 
     @property
     def artifact_dir(self) -> Path:
-        """e.g. .../models/TestModel/split=721_1d/train/mode=vectorized/trading_df, see ArtifactMixin._get_mode_dirs()."""
-        return self.split_dir_path.joinpath(
-            *self.component._get_mode_dirs().values(), self.TRADING_DF_DIR_NAME
+        """e.g. .../models/TestModel/split=721_1d/train/mode=vectorized/trading_df, see ArtifactMixin._get_artifact_dirs()."""
+        return self.component_path.joinpath(
+            *self.component._get_artifact_dirs(self.artifact_type).values(),
+            self.TRADING_DF_DIR_NAME,
         )

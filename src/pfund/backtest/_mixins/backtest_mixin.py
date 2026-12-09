@@ -286,7 +286,6 @@ class BacktestMixin(ComponentMixin):
             raise ValueError(f"cannot locate source file for {source_class.__name__}")
         return Path(source_file)
 
-    @override
     def _get_split_dirs(
         self, split: tuple[SplitPart, FoldNum | None] | None = None
     ) -> dict[str, str]:
@@ -311,8 +310,13 @@ class BacktestMixin(ComponentMixin):
         return dirs
 
     @override
-    def _get_mode_dirs(self) -> dict[str, str]:
-        return {"mode": f"mode={self.backtest_mode.lower()}"}
+    def _get_artifact_dirs(self, artifact_type: ArtifactType) -> dict[str, str]:
+        if artifact_type == ArtifactType.source:
+            return {}
+        dirs = self._get_split_dirs()
+        if artifact_type == ArtifactType.data:
+            dirs["mode"] = f"mode={self.backtest_mode.lower()}"
+        return dirs
 
     @override
     def _add_component[ComponentT: Component](

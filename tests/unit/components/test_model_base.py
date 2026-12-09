@@ -271,7 +271,7 @@ class TestLoad:
 
 class TestAutoLoad:
     @pytest.mark.parametrize(
-        ("auto_load", "expected_artifact_path"),
+        ("load_path", "expected_artifact_path"),
         [
             pytest.param(True, None, id="default"),
             pytest.param(
@@ -283,18 +283,18 @@ class TestAutoLoad:
         self,
         model: DummyModel,
         mocker: MockerFixture,
-        auto_load: bool | str,
+        load_path: bool | str,
         expected_artifact_path: str | None,
     ):
         load = mocker.patch.object(model, "load")
-        model._auto_load = auto_load
-        model._auto_load_model()
+        model._load_path = load_path
+        model._auto_load()
         load.assert_called_once_with(artifact_path=expected_artifact_path)
 
     def test_false_skips_loading(self, model: DummyModel, mocker: MockerFixture):
         load = mocker.patch.object(model, "load")
-        model._auto_load = False
-        model._auto_load_model()
+        model._load_path = False
+        model._auto_load()
         load.assert_not_called()
 
 

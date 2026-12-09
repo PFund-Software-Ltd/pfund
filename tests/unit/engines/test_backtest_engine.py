@@ -1301,7 +1301,7 @@ class TestBacktestModelAutoLoad:
     def test_top_level_backtestee_sets_auto_load_false(self, engine: BacktestEngine):
         model = engine.add_model(_SplitModel(LinearRegression()), "1d")
 
-        assert model._auto_load is False
+        assert model._load_path is False
 
     def test_child_model_skips_load_when_load_false(
         self, strategy: Any, mocker: MockerFixture

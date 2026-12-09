@@ -75,7 +75,7 @@ class BacktestModelMixin(BacktestMixin):
     def _materialize(self):
         # Child models may need their weights to generate signals during build.
         if not self._is_backtestee:
-            cast("BaseModel", self)._auto_load_model()
+            cast("BaseModel", self)._auto_load()
         super()._materialize()
 
     @override

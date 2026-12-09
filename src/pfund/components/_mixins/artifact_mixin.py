@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import DatasetArtifactMetadata
-    from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart
     from pfund.components._mixins.component_mixin import ComponentMixin
     from pfund.typing import Component
 
@@ -118,7 +117,7 @@ class ArtifactMixin:
           i.e. the same params, config and children.
         - `_source_sha256` answers "were these produced by the code that's running now?"
         - the data selection (incl. the data range and the split) isn't stamped: the trading df, model and
-          checkpoints are stored in their split's own dir, see _get_split_dirs(), but a model
+          checkpoints are stored in their own artifact dirs, see _get_artifact_dirs(), but a model
           may be loaded from another one on purpose (artifact_path), what it was trained on is its trained_on.
         See _get_stale_reason().
         """
@@ -130,31 +129,18 @@ class ArtifactMixin:
             raise TypeError(f"{self} setup: {err}") from err
         return hashlib.sha256(payload.encode()).hexdigest()
 
-    def _get_split_dirs(
-        self, split: tuple[SplitPart, FoldNum | None] | None = None
-    ) -> dict[str, str]:
-        """The dirs between the component's dir and the artifacts of a split (model, checkpoints, trading df),
-        as DatasetKey name levels, e.g. {"split": "split=721_1d", "part": "train"}.
+    def _get_artifact_dirs(self, artifact_type: ArtifactType) -> dict[str, str]:
+        """Extra dirs between the component's dir and an artifact, as DatasetKey name levels.
 
-        Empty outside backtesting: there's no split, the artifacts are in the component's dir.
-        Overridden by BacktestMixin.
-
-        Args:
-            split: the split, the one in use by default.
-        """
-        return {}
-
-    def _get_mode_dirs(self) -> dict[str, str]:
-        """The dir between a split's dir and its trading df, as a DatasetKey name level, e.g. {"mode": "mode=vectorized"}.
-
-        Empty outside backtesting. Overridden by BacktestMixin, so vectorized and event-driven results sit side by side.
+        Empty outside backtesting: artifacts live directly in the component's dir.
+        Overridden by BacktestMixin to partition by split (and backtest mode for data artifacts).
         """
         return {}
 
     def get_artifact_stamp(self) -> dict[str, str]:
         """Return the component and source hashes, also callable through ActorProxy.
 
-        No data hash: the data range is the run's, and the split is in the artifact's dirs, see _get_split_dirs().
+        No data hash: the data range is the run's, and any split/mode scoping is in the artifact's dirs, see _get_artifact_dirs().
         """
         return {
             "component_sha256": self._component_sha256,
@@ -198,14 +184,11 @@ class ArtifactMixin:
         artifact_type = ArtifactType(artifact_type.lower())
         stamp: dict[str, Any] = self.get_artifact_stamp()
         metadata = None
-        # source.py and metadata.json are per run, the other artifacts per split (and the trading df per backtest mode),
-        # so each split's artifact gets its own version
+        # source.py and metadata.json are per run; other artifacts may be scoped into subdirs (e.g. per split / mode)
         if artifact_type == ArtifactType.source:
             metadata = component._feed.load_metadata(cast("Component", self))
-        else:
-            stamp["split_dirs"] = self._get_split_dirs()
-            if artifact_type == ArtifactType.data:
-                stamp["mode_dirs"] = self._get_mode_dirs()
+        elif artifact_dirs := self._get_artifact_dirs(artifact_type):
+            stamp["artifact_dirs"] = artifact_dirs
         # the first line of the user's class docstring, the class stored by BacktestMixin._adopt() in backtesting;
         # not of a pfund class used as is, e.g. pf.SKLearnModel(LinearRegression())
         source_class: type = getattr(type(self), "__wrapped__", type(self))

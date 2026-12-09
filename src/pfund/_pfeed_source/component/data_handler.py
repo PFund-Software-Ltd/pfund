@@ -168,7 +168,7 @@ class PFundComponentDataHandler(
                                 _pfeed_metadata.json  (BlobIO's manifest of the files below)
                                 metadata.json  (pfund's own metadata of the run)
                                 source.py  (component source code)
-                                split=<recipe>_<split_resolution>/  (backtesting only, e.g. split=721_1d, see DatasetArtifact.split_dir_path)
+                                split=<recipe>_<split_resolution>/  (backtesting only, e.g. split=721_1d, see ArtifactMixin._get_artifact_dirs)
                                     <part>/  (train, val, test, trainval)
                                         fold=<n>/  (cross-validation only)
                                             _pfeed_metadata.json
@@ -283,16 +283,11 @@ class PFundComponentDataHandler(
             "component_type": component.component_type.to_plural(),
             "component_name": component.name,
         }
-        # a model and its checkpoints are stored per split, in the component's split dirs, see DatasetArtifact.split_dir_path,
-        # so e.g. each cross-validation fold keeps its own model and checkpoints.
+        # bytes artifacts may be scoped into subdirs (e.g. per split in backtesting, see ArtifactMixin._get_artifact_dirs).
         # NOTE: the blob IO has plain dataset dirs, so each value is the dir name itself, e.g. "split=721_1d".
-        # the data artifact (trading_df) is already in those dirs: its IO is the split's datalake, see TradingStore.datalake
-        is_split_scoped = data_model.artifact_type in (
-            ArtifactType.model,
-            ArtifactType.checkpoint,
-        )
-        if is_split_scoped:
-            name |= component._get_split_dirs()
+        # the data artifact (trading_df) is already in those dirs: its IO is the datalake, see TradingStore.datalake
+        if data_model.artifact_type != ArtifactType.data:
+            name |= component._get_artifact_dirs(data_model.artifact_type)
         # source is a file of the component's dir, the model a file of its split dir (see _blob_file_name()),
         # checkpoints are their own dataset in the split dir's checkpoints/ dir, partitioned by step
         partition_by: tuple[str, ...] = ()

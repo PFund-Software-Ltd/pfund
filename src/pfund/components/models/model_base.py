@@ -102,7 +102,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         # metadata of the model or checkpoint load() / load_checkpoint() read, None if nothing was loaded
         self._model_metadata: LoadedModelMetadata | None = None
         # whether _materialize() auto-loads the model (True), skips loading (False), or loads an artifact_path
-        self._auto_load: bool | str | Path = True
+        self._load_path: bool | str | Path = True
         self.model = model
         # Built-in adapters otherwise resolve their source artifact to this
         # pfund file. Capture the user's construction site here so both
@@ -259,16 +259,16 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
             engine_context=engine_context,
             df_form=df_form,
         )
-        self._auto_load = load
+        self._load_path = load
 
-    def _auto_load_model(self) -> None:
-        if self._auto_load is not False:
-            artifact_path = None if self._auto_load is True else self._auto_load
+    def _auto_load(self) -> None:
+        if self._load_path is not False:
+            artifact_path = None if self._load_path is True else self._load_path
             self.load(artifact_path=artifact_path)
 
     @override
     def _materialize(self):
-        self._auto_load_model()
+        self._auto_load()
         super()._materialize()
 
     def to_dict(self) -> dict[str, Any]:
