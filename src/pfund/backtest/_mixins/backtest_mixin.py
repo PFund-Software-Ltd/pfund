@@ -310,10 +310,11 @@ class BacktestMixin(ComponentMixin):
         return dirs
 
     @override
-    def _get_artifact_dirs(self, artifact_type: ArtifactType) -> dict[str, str]:
+    def _get_artifact_relative_path(self, artifact_type: ArtifactType) -> Path:
+        rel_path = super()._get_artifact_relative_path(artifact_type)
         if artifact_type == ArtifactType.source:
-            return {}
-        return self._get_split_dirs()
+            return rel_path
+        return Path(*self._get_split_dirs().values()) / rel_path
 
     @override
     def _add_component[ComponentT: Component](

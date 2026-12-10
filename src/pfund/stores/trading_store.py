@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal
 
 from collections.abc import Callable
 
@@ -11,7 +11,6 @@ if TYPE_CHECKING:
     from pfeed.io.table_io import TableIO, VacuumResult
     from pfund_blocks.datas import BarData
 
-    from pfund._pfeed_source.component.data_model import DataArtifact
     from pfund.typing import ColumnName, Component
 
 import datetime
@@ -33,9 +32,9 @@ class TradingStore:
         self._df: pl.DataFrame | None = None
         # child components signals = component's feature columns
         self._features: dict[ColumnName, Any] = {}
-        # one datalake per artifact dir, keyed by DataArtifact.artifact_dir, see datalake
+        # one datalake per artifact dir, keyed by the trading_df dir, see datalake
         self._datalakes: dict[Path, TableIO] = {}
-        # builds the datalake of a split from its DataArtifact.artifact_dir, set by setup_lakehouse()
+        # builds the datalake of a split from its trading_df dir, set by setup_lakehouse()
         self._datalake_factory: Callable[[Path], TableIO] | None = None
         self._blob_io: BlobIO | None = None
 
@@ -53,7 +52,9 @@ class TradingStore:
         assert self._datalake_factory is not None, "lakehouse has not been set up"
         component = self._component
         data_model = component._feed.create_data_model(component, ArtifactType.data)
-        artifact_dir = cast("DataArtifact", data_model).artifact_dir
+        artifact_dir = data_model.component_path / component._get_artifact_relative_path(
+            ArtifactType.data
+        )
         if artifact_dir not in self._datalakes:
             self._datalakes[artifact_dir] = self._datalake_factory(artifact_dir)
         return self._datalakes[artifact_dir]
@@ -68,7 +69,7 @@ class TradingStore:
 
         Called after the component's name is final, it is in the datalake's path:
         - <lakehouse_path>/<PFundBaseDataModel.RUNS_DIR_NAME>: the blob IO, with plain dataset dirs, i.e. runs/BACKTEST/...
-        - <lakehouse_path>/<DataArtifact.artifact_dir>: the component's datalake of a split,
+        - <lakehouse_path>/<component_path>/<component._get_artifact_relative_path(data)>: the component's datalake of a split,
           e.g. <component_path>/split=721_1d/train/trading_df
         lakehouse_path is the context's, see BaseEngineContext._resolve_lakehouse_path().
         """

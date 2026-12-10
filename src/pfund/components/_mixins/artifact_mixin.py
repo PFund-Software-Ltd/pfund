@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, assert_never, cast
 
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import DatasetArtifactMetadata
@@ -117,7 +117,7 @@ class ArtifactMixin:
           i.e. the same params, config and children.
         - `_source_sha256` answers "were these produced by the code that's running now?"
         - the data selection (incl. the data range and the split) isn't stamped: the trading df, model and
-          checkpoints are stored in their own artifact dirs, see _get_artifact_dirs(), but a model
+          checkpoints are stored at their own relative paths, see _get_artifact_relative_path(), but a model
           may be loaded from another one on purpose (artifact_path), what it was trained on is its trained_on.
         See _get_stale_reason().
         """
@@ -129,18 +129,26 @@ class ArtifactMixin:
             raise TypeError(f"{self} setup: {err}") from err
         return hashlib.sha256(payload.encode()).hexdigest()
 
-    def _get_artifact_dirs(self, artifact_type: ArtifactType) -> dict[str, str]:
-        """Extra dirs between the component's dir and an artifact, as DatasetKey name levels.
+    def _get_artifact_relative_path(self, artifact_type: ArtifactType) -> Path:
+        from pfund._pfeed_source.component.data_model import (
+            CheckpointArtifact,
+            DataArtifact,
+        )
 
-        Empty outside backtesting: artifacts live directly in the component's dir.
-        Overridden by BacktestMixin to partition by split (and backtest mode for data artifacts).
-        """
-        return {}
+        match artifact_type:
+            case ArtifactType.source | ArtifactType.model:
+                return Path()
+            case ArtifactType.checkpoint:
+                return Path(CheckpointArtifact.CHECKPOINTS_DIR_NAME)
+            case ArtifactType.data:
+                return Path(DataArtifact.TRADING_DF_DIR_NAME)
+            case _:
+                assert_never(artifact_type)
 
     def get_artifact_stamp(self) -> dict[str, str]:
         """Return the component and source hashes, also callable through ActorProxy.
 
-        No data hash: the data range is the run's, and any split/mode scoping is in the artifact's dirs, see _get_artifact_dirs().
+        No data hash: the data range is the run's, and any split scoping is in the artifact's relative path, see _get_artifact_relative_path().
         """
         return {
             "component_sha256": self._component_sha256,
@@ -187,8 +195,8 @@ class ArtifactMixin:
         # source.py and metadata.json are per run; other artifacts may be scoped into subdirs (e.g. per split)
         if artifact_type == ArtifactType.source:
             metadata = component._feed.load_metadata(cast("Component", self))
-        elif artifact_dirs := self._get_artifact_dirs(artifact_type):
-            stamp["artifact_dirs"] = artifact_dirs
+        elif (rel_path := self._get_artifact_relative_path(artifact_type)) != Path():
+            stamp["artifact_relative_path"] = rel_path.as_posix()
         # the first line of the user's class docstring, the class stored by BacktestMixin._adopt() in backtesting;
         # not of a pfund class used as is, e.g. pf.SKLearnModel(LinearRegression())
         source_class: type = getattr(type(self), "__wrapped__", type(self))

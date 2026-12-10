@@ -33,7 +33,7 @@ def _resolve_base_path(
         raise click.UsageError(
             "--component-name is required, unless --base-path is given"
         )
-    # the same dirs as DataArtifact.artifact_dir, which needs a component instance
+    # the same dirs as component_path / component._get_artifact_relative_path(data), which needs a component instance
     return (
         get_config().scoped(engine_name).data_path
         / PFundBaseDataModel.RUNS_DIR_NAME
