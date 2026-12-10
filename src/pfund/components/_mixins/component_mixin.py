@@ -600,6 +600,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                 ArtifactType.source,
                 artifact=self._source_file_path.read_bytes(),
             )
+            self._log_artifact(ArtifactType.source)
 
             self._is_built = True
             self.logger.debug(f"'{self.name}' has built")

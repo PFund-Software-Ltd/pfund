@@ -240,6 +240,48 @@ class ArtifactMixin:
             **key.namespace,  # env, project, run
         }
 
+    # FIXME: in live trading, Ray actor components have context.mtflow_run=None (stripped by __getstate__),
+    # so TradeEngine will need to pull _get_artifact_spec() over ActorProxy / ZMQ and log from the main process.
+    def _log_artifact(
+        self, artifact_type: ArtifactType, checkpoint_step: int | None = None
+    ) -> None:
+        """Logs the artifact just written to the engine's mtflow run, see _get_artifact_spec().
+
+        A no-op without an mtflow run, e.g. in a Ray worker, see BaseEngineContext.mtflow_run.
+        """
+        component = cast("ComponentMixin", self)
+        if (run := component.context.mtflow_run) is not None:
+            run.log_artifact(**self._get_artifact_spec(artifact_type, checkpoint_step))
+
+    # FIXME: for live trading: (1) Ray actor components have context.mtflow_run=None (needs TradeEngine to handle
+    # logging/linking in the main process); (2) producer["env"] == str(run.env) skips cross-env links (e.g. a
+    # LIVE/PAPER run loading a model trained in BACKTEST).
+    def _use_artifact(
+        self,
+        artifact_type: ArtifactType,
+        artifact_path: str | Path | None,
+        checkpoint_step: int | None = None,
+    ) -> None:
+        """Links the engine's mtflow run to the run that logged the bytes artifact loaded from `artifact_path`,
+        e.g. a model trained in run_001, see _get_artifact_producer() and MTFlowRun.use_artifact().
+
+        A no-op without an mtflow run or artifact_path, or if the file is of another env or project, or of this run.
+        """
+        component = cast("ComponentMixin", self)
+        run = component.context.mtflow_run
+        if run is None or artifact_path is None:
+            return
+        producer = self._get_artifact_producer(
+            artifact_type, artifact_path, checkpoint_step
+        )
+        # a run is only linked to another run of its own env and project, see MTFlowRun.use_artifact()
+        is_other_run_of_project = (
+            producer["env"],
+            producer["project"],
+        ) == (str(run.env), run.project) and producer["run"] != run.name
+        if is_other_run_of_project:
+            run.use_artifact(producer["name"], producer["run"])
+
     def _get_stale_reason(self, metadata: DatasetArtifactMetadata | None) -> str | None:
         """Why an artifact stamped with `metadata` doesn't belong to the component as it runs now, None if it does.
 

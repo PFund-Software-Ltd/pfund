@@ -176,12 +176,6 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             name=self._dummy_strategy_name,
         )
 
-    @override
-    def _set_mtflow_run(self, run: MTFlowRun | None) -> None:
-        super()._set_mtflow_run(run)
-        # the components reach the run through the context, e.g. to log a model when it's saved
-        self.context.set_mtflow_run(run)
-
     def _get_run_identity(self) -> str:
         """What makes two executions the same run: the data range and every component's code and setup.
 

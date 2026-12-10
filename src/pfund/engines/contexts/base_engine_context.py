@@ -5,6 +5,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 if TYPE_CHECKING:
     import datetime
 
+    from mtflow.tracking.run import MTFlowRun
+
     from pfund.config import PFundConfig
     from pfund.engines.base_engine import DataRangeDict
     from pfund.engines.settings.base_engine_settings import BaseEngineSettings
@@ -41,6 +43,23 @@ class BaseEngineContext[SettingsT: BaseEngineSettings]:
         self.logging_config: dict[str, Any] = get_logging_config()
         self.settings = self._resolve_settings(settings)
         self.lakehouse_path = self._resolve_lakehouse_path()
+        # the mtflow run the engine is tracked in, set by the engine's run(run=...), None without mtflow
+        self._mtflow_run: MTFlowRun | None = None
+
+    def __getstate__(self) -> dict[str, Any]:
+        # NOTE: the mtflow run holds its client, which can't be pickled (e.g. Ray actors or chunked backtest workers),
+        # so remote workers never log directly to mtflow, only the main process does
+        state = self.__dict__.copy()
+        state["_mtflow_run"] = None
+        return state
+
+    def set_mtflow_run(self, run: MTFlowRun | None) -> None:
+        self._mtflow_run = run
+
+    @property
+    def mtflow_run(self) -> MTFlowRun | None:
+        """The mtflow run the engine is tracked in, None without mtflow or in a Ray worker."""
+        return self._mtflow_run
 
     def _resolve_lakehouse_path(self) -> str:
         """The root of the runs' files: pfund's engine-scoped data_path by default,

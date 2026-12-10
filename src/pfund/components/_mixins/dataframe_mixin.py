@@ -107,11 +107,13 @@ class DataFrameMixin(ComponentBaseMixin):
                 f"'{self.name}' trading df has no signals yet (signal_cols={self._signal_cols}), "
                 + "compute them before save_df()"
             )
+        component = cast("Component", self)
         self._feed.save_artifact(
-            cast("Component", self),
+            component,
             ArtifactType.data,
             artifact=self.get_df(kind="trading"),
         )
+        component._log_artifact(ArtifactType.data)
 
     def get_df(
         self,

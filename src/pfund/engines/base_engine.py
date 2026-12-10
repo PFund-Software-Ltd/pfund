@@ -63,8 +63,6 @@ class BaseEngine[
         self._logger: ColoredLogger = cast("ColoredLogger", logging.getLogger("pfund"))
         self._is_running = False
         self._is_built = False
-        # set by run(run=...), see _set_mtflow_run()
-        self._mtflow_run: MTFlowRun | None = None
         self._strategies: dict[
             ComponentName, BaseStrategy | ActorProxy[BaseStrategy]
         ] = {}
@@ -295,7 +293,7 @@ class BaseEngine[
             if run.env != self.env:
                 raise RuntimeError(f"MTFlowRun had a different env {run.env}")
             mtflow.configure(data_path=self.context.config.data_path)
-        self._mtflow_run = run
+        self.context.set_mtflow_run(run)
 
     def run(self, *, run: MTFlowRun | None = None):
         if self.is_running():
@@ -349,9 +347,10 @@ class BaseEngine[
             strategy._gather()
         self._assert_unique_component_names()
         # only the names go to the components, not the mtflow run (it holds its client)
+        mtflow_run = self.context.mtflow_run
         project, run = (
-            (self._mtflow_run.project, self._mtflow_run.name)
-            if self._mtflow_run is not None
+            (mtflow_run.project, mtflow_run.name)
+            if mtflow_run is not None
             else (None, None)
         )
         self._feed.set_run(
@@ -363,11 +362,11 @@ class BaseEngine[
         self._prepare_run(project=project, run=run)
         for strategy in self._strategies.values():
             strategy._build(project=project, run=run)
-        if self._mtflow_run is not None:
+        if mtflow_run is not None:
             # the user's own metadata wins on a clash; recorded in mtflow.db when the run ends
-            self._mtflow_run.metadata = {
+            mtflow_run.metadata = {
                 "pfund_metadata": self._create_mtflow_run_metadata(),
-                **self._mtflow_run.metadata,
+                **mtflow_run.metadata,
             }
         self._is_built = True
 
