@@ -107,6 +107,21 @@ class SplitRecipe(PydanticModel):
     def _serialize_method(self, method: Holdout | CrossValidator) -> dict[str, Any]:
         return _method_to_dict(method)
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, SplitRecipe):
+            return NotImplemented
+        # method may be an sklearn splitter (no __eq__), compare its canonical serialized form
+        return (
+            _method_to_dict(self.method) == _method_to_dict(other.method)
+            and self.cv_test == other.cv_test
+            and self.split_resolution == other.split_resolution
+        )
+
+    def __hash__(self) -> int:
+        # consistent with __eq__: hash the method's canonical serialized form, not the object
+        method = json.dumps(_method_to_dict(self.method), sort_keys=True)
+        return hash((method, self.cv_test, self.split_resolution))
+
     @classmethod
     def from_input(
         cls, dataset_splits: DatasetSplitsInput, *, split_resolution: str | Resolution

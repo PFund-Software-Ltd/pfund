@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, cast, override
+from typing import TYPE_CHECKING, Any, Literal, Self, cast, override
 
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
@@ -13,7 +13,7 @@ import os
 import warnings
 from pathlib import Path
 
-from pydantic import BaseModel as PydanticModel
+from pydantic import BaseModel as PydanticModel, ConfigDict, model_validator
 
 from pfund.backtest._mixins.backtest_mixin import BacktestMixin
 from pfund.backtest.cv.dataset_splits import DatasetSplits, FoldNum
@@ -31,6 +31,8 @@ class TrainedOn(PydanticModel):
     part and fold pick the rows in it, intervals is a snapshot of those rows.
     """
 
+    model_config = ConfigDict(frozen=True)
+
     # the engine's data range the split was cut over, data_end inclusive
     data_start: datetime.date
     data_end: datetime.date
@@ -42,7 +44,26 @@ class TrainedOn(PydanticModel):
     fold: FoldNum | None = None
     # [start, end) of each contiguous run of the rows, a cross-validation fold may have gaps.
     # derivable from the fields above, stored as what the split code produced when the model was trained
-    intervals: list[tuple[datetime.datetime, datetime.datetime]]
+    intervals: tuple[tuple[datetime.datetime, datetime.datetime], ...]
+
+    @model_validator(mode="after")
+    def _validate(self) -> Self:
+        if self.data_start > self.data_end:
+            raise ValueError(
+                f"data_start ({self.data_start}) must be <= data_end ({self.data_end})"
+            )
+        if self.part == "trainval" and self.fold is not None:
+            raise ValueError(f"'trainval' takes no fold, got fold={self.fold}")
+        if self.part == "train" and (self.fold is None or self.fold < 0):
+            raise ValueError(
+                f"'train' requires a non-negative fold, got fold={self.fold}"
+            )
+        for start, end in self.intervals:
+            if start >= end:
+                raise ValueError(
+                    f"interval start ({start}) must be < end ({end})"
+                )
+        return self
 
     def build_dataset_splits(self) -> DatasetSplits:
         """Rebuilds the split the model was trained under, e.g. to find the val set of its fold."""
@@ -51,17 +72,17 @@ class TrainedOn(PydanticModel):
         )
 
     def __str__(self) -> str:
-        # e.g. "train set (fold 2) [2026-07-01 00:00:00, 2026-07-05 00:00:00)
-        #        of data range [2026-07-01 00:00:00, 2026-07-08 00:00:00), split on a 1d grid"
-        fold = f" (fold {self.fold})" if self.fold is not None else ""
+        # e.g. "train set (fold 2) [2026-07-01 00:00:00, 2026-07-05 00:00:00) of data range [2026-07-01 00:00:00, 2026-07-08 00:00:00), split on a 1d grid"
+        show_fold = self.fold is not None and not self.split_recipe.is_holdout
+        fold = f" (fold {self.fold})" if show_fold else ""
         intervals = ", ".join(f"[{start}, {end})" for start, end in self.intervals)
         data_start = datetime.datetime.combine(self.data_start, datetime.time())
         data_end = datetime.datetime.combine(
             self.data_end, datetime.time()
         ) + datetime.timedelta(days=1)
         return (
-            f"{self.part} set{fold} {intervals}\n"
-            + f"      of data range [{data_start}, {data_end}), split on a {self.split_recipe.split_resolution} grid"
+            f"{self.part} set{fold} {intervals} "
+            + f"of data range [{data_start}, {data_end}), split on a {self.split_recipe.split_resolution} grid"
         )
 
 
@@ -217,9 +238,7 @@ class BacktestModelMixin(BacktestMixin):
         is_resumed_training = part in (
             "train",
             "trainval",
-        ) and model_metadata.trained_on[-1].model_dump(
-            mode="json"
-        ) == self._build_trained_on(part, fold).model_dump(mode="json")
+        ) and model_metadata.trained_on[-1] == self._build_trained_on(part, fold)
         if is_resumed_training:
             return
         # the trained_on entries' intervals merged, i.e. every time range the model has seen
@@ -307,10 +326,7 @@ class BacktestModelMixin(BacktestMixin):
                 + f"a model must not be trained on the {part} set, use 'train' or 'trainval'"
             )
         current = self._build_trained_on(part, fold)
-        # compared as JSON: a split recipe's method, e.g. an sklearn splitter, has no ==
-        is_same_as_last = bool(trained_on) and trained_on[-1].model_dump(
-            mode="json"
-        ) == current.model_dump(mode="json")
+        is_same_as_last = bool(trained_on) and trained_on[-1] == current
         return trained_on if is_same_as_last else [*trained_on, current]
 
     def _build_trained_on(
@@ -326,7 +342,7 @@ class BacktestModelMixin(BacktestMixin):
             split_recipe=dataset_splits.recipe,
             part=part,
             fold=fold,
-            intervals=dataset_splits.intervals(part, fold),
+            intervals=tuple(dataset_splits.intervals(part, fold)),
         )
 
     def load_checkpoint(

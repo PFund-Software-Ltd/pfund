@@ -1150,13 +1150,13 @@ class TestTrainedOn:
 
         assert trained_on.part == "train"
         assert trained_on.fold == 0
-        assert trained_on.intervals == [(SPLIT_DATES[0], SPLIT_DATES[7])]
+        assert trained_on.intervals == ((SPLIT_DATES[0], SPLIT_DATES[7]),)
 
     def test_trainval_is_allowed(self, split_engine: BacktestEngine, split_model: Any):
         with split_engine.use_split("trainval"):
             [trained_on] = split_model._get_trained_on()
 
-        assert trained_on.intervals == [(SPLIT_DATES[0], SPLIT_DATES[9])]
+        assert trained_on.intervals == ((SPLIT_DATES[0], SPLIT_DATES[9]),)
 
     def test_no_split_in_use_is_rejected(self, split_model: Any):
         with pytest.raises(RuntimeError, match="No dataset split is active"):
@@ -1195,9 +1195,9 @@ class TestTrainedOn:
             [trained_on] = model._get_trained_on()
 
         assert trained_on.part == "train"
-        assert trained_on.intervals == [
-            (SPLIT_DATES[0], SPLIT_DATES[-1] + datetime.timedelta(days=1))
-        ]
+        assert trained_on.intervals == (
+            (SPLIT_DATES[0], SPLIT_DATES[-1] + datetime.timedelta(days=1)),
+        )
         assert not any(
             "dataset_splits" in str(c.args[0]) for c in warning.call_args_list
         )
@@ -1211,9 +1211,83 @@ class TestTrainedOn:
         [trained_on] = model._get_trained_on()
 
         assert trained_on.part == "train"
-        assert trained_on.intervals == [
-            (SPLIT_DATES[0], SPLIT_DATES[-1] + datetime.timedelta(days=1))
-        ]
+        assert trained_on.intervals == (
+            (SPLIT_DATES[0], SPLIT_DATES[-1] + datetime.timedelta(days=1)),
+        )
+
+    def test_is_frozen(self):
+        from pydantic import ValidationError
+
+        entry = _trained_on((JAN[0], JAN[7]))
+        with pytest.raises(ValidationError):
+            entry.part = "trainval"  # type: ignore[misc]
+
+    def test_equality_with_sklearn_splitter(self):
+        from sklearn.model_selection import KFold
+
+        from pfund.backtest.cv.recipe import SplitRecipe
+
+        def make() -> TrainedOn:
+            return TrainedOn(
+                data_start=datetime.date(2024, 1, 1),
+                data_end=datetime.date(2024, 1, 10),
+                split_recipe=SplitRecipe.from_input(
+                    {"test": 0.2, "folds": KFold(n_splits=2)}, split_resolution="1d"
+                ),
+                part="train",
+                fold=0,
+                intervals=((JAN[0], JAN[4]),),
+            )
+
+        assert make() == make()
+
+    def test_validates_invariants(self):
+        from pydantic import ValidationError
+
+        from pfund.backtest.cv.recipe import SplitRecipe
+
+        recipe = SplitRecipe.from_input(721, split_resolution="1d")
+        base: dict[str, Any] = {
+            "data_start": datetime.date(2024, 1, 1),
+            "data_end": datetime.date(2024, 1, 10),
+            "split_recipe": recipe,
+            "part": "train",
+            "fold": 0,
+            "intervals": ((JAN[0], JAN[7]),),
+        }
+        with pytest.raises(ValidationError, match="data_start"):
+            TrainedOn(**{**base, "data_start": datetime.date(2024, 1, 11)})
+        with pytest.raises(ValidationError, match="'trainval' takes no fold"):
+            TrainedOn(**{**base, "part": "trainval", "fold": 0})
+        with pytest.raises(ValidationError, match="'train' requires a non-negative fold"):
+            TrainedOn(**{**base, "part": "train", "fold": None})
+        with pytest.raises(ValidationError, match="'train' requires a non-negative fold"):
+            TrainedOn(**{**base, "part": "train", "fold": -1})
+        with pytest.raises(ValidationError, match="interval start"):
+            TrainedOn(**{**base, "intervals": ((JAN[7], JAN[7]),)})
+
+    def test_str_hides_holdout_fold_and_is_single_line(self):
+        from sklearn.model_selection import KFold
+
+        from pfund.backtest.cv.recipe import SplitRecipe
+
+        holdout = _trained_on((JAN[0], JAN[7]))
+        assert "\n" not in str(holdout)
+        assert "(fold 0)" not in str(holdout)
+        assert str(holdout).startswith("train set [2024-01-01 00:00:00, 2024-01-08 00:00:00)")
+
+        cv = TrainedOn(
+            data_start=datetime.date(2024, 1, 1),
+            data_end=datetime.date(2024, 1, 10),
+            split_recipe=SplitRecipe.from_input(
+                {"test": 0.2, "folds": KFold(n_splits=2)}, split_resolution="1d"
+            ),
+            part="train",
+            fold=1,
+            intervals=((JAN[0], JAN[4]),),
+        )
+        assert "\n" not in str(cv)
+        assert str(cv).startswith("train set (fold 1) ")
 
 
 def _trained_on(*intervals: tuple[datetime.datetime, datetime.datetime]) -> Any:
@@ -1224,7 +1298,8 @@ def _trained_on(*intervals: tuple[datetime.datetime, datetime.datetime]) -> Any:
         data_end=datetime.date(2024, 1, 10),
         split_recipe=SplitRecipe.from_input(100, split_resolution="1d"),
         part="train",
-        intervals=list(intervals),
+        fold=0,
+        intervals=tuple(intervals),
     )
 
 
@@ -1243,7 +1318,7 @@ class TestTrainedOnProperty:
 
         save_artifact.assert_called_once()
         assert [entry.intervals for entry in split_model.trained_on] == [
-            [(JAN[0], JAN[7])]
+            ((JAN[0], JAN[7]),)
         ]
 
     def test_load_reads_it_from_the_stamp(
@@ -1269,7 +1344,7 @@ class TestTrainedOnProperty:
         split_model.load(artifact_path="model.safetensors")
 
         assert [entry.intervals for entry in split_model.trained_on] == [
-            [(JAN[0], JAN[7])]
+            ((JAN[0], JAN[7]),)
         ]
 
 
