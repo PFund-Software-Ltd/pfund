@@ -224,28 +224,28 @@ class BacktestModelMixin(BacktestMixin):
     def _warn_if_in_sample(
         self, split: tuple[SplitPart, FoldNum | None] | None
     ) -> None:
-        """Warns if the split's intervals overlap the loaded model's trained_on intervals, i.e. its signals there are in-sample.
+        """Warns if the split's intervals overlap the model's trained_on intervals, i.e. its signals there are in-sample.
 
         Not if the split is exactly the model's last trained_on entry (same data, recipe, part, fold),
         i.e. its training continues, e.g. resumed from a checkpoint.
         Checked when a model is loaded and when a split is used, either can come first.
         """
-        model_metadata = cast("BaseModel", self)._model_metadata
-        if split is None or model_metadata is None or not model_metadata.trained_on:
+        trained_on = cast("BaseModel", self).trained_on
+        if split is None or not trained_on:
             return
         part, fold = split
         # the split is exactly what the model was last trained on, i.e. training continues, e.g. from a checkpoint
         is_resumed_training = part in (
             "train",
             "trainval",
-        ) and model_metadata.trained_on[-1] == self._build_trained_on(part, fold)
+        ) and trained_on[-1] == self._build_trained_on(part, fold)
         if is_resumed_training:
             return
         # the trained_on entries' intervals merged, i.e. every time range the model has seen
         seen: list[tuple[datetime.datetime, datetime.datetime]] = []
         for start, end in sorted(
             interval
-            for entry in model_metadata.trained_on
+            for entry in trained_on
             for interval in entry.intervals
         ):
             if seen and start <= seen[-1][1]:
@@ -264,7 +264,8 @@ class BacktestModelMixin(BacktestMixin):
 
         import pfund
 
-        in_fold = "" if fold is None else f" (fold {fold})"
+        show_fold = fold is not None and not self.dataset_splits.is_holdout
+        in_fold = f" (fold {fold})" if show_fold else ""
         intervals = ", ".join(f"[{start}, {end})" for start, end in overlaps)
         warnings.warn(
             f"'{self.name}' was trained on rows of the {part!r} set{in_fold}: {intervals}, "

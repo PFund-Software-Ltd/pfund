@@ -1348,6 +1348,44 @@ class TestTrainedOnProperty:
         ]
 
 
+class TestWarnIfInSample:
+    def test_warns_after_save_without_load_on_overlapping_split(
+        self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
+    ):
+        from pfund.errors import InSampleWarning
+
+        mocker.patch.object(split_model, "_encode", return_value=b"model")
+        mocker.patch.object(split_model._feed, "save_artifact")
+
+        with split_engine.use_split("train"):
+            split_model.save()
+
+        # no load() was called; trainval overlaps train
+        with pytest.warns(InSampleWarning, match="'trainval' set:"):
+            with split_engine.use_split("trainval"):
+                pass
+
+    def test_holdout_warning_omits_fold_zero(
+        self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
+    ):
+        from pfund.errors import InSampleWarning
+
+        mocker.patch.object(split_model, "_encode", return_value=b"model")
+        mocker.patch.object(split_model._feed, "save_artifact")
+
+        # trained on trainval, then evaluated on train (overlaps, holdout fold 0)
+        with split_engine.use_split("trainval"):
+            split_model.save()
+
+        with pytest.warns(InSampleWarning) as record:
+            with split_engine.use_split("train"):
+                pass
+
+        message = str(record[0].message)
+        assert "'train' set:" in message
+        assert "(fold 0)" not in message
+
+
 class TestSaveIsBacktestOnly:
     @pytest.mark.parametrize(
         "call",
