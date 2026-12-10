@@ -170,6 +170,9 @@ class PFundComponentDataHandler(
                                 _pfeed_metadata.json  (BlobIO's manifest of the files below)
                                 metadata.json  (pfund's own metadata of the run)
                                 source.py  (component source code)
+                                trading_df/  (the component's own DuckLakeIO, catalog pfeed.db + data/ inside,
+                                              see TradingStore.datalake; in backtesting, table names are scoped
+                                              by split and backtest mode)
                                 split=<recipe>_<split_resolution>/  (backtesting only, e.g. split=721_1d, see BacktestMixin._get_split_dirs)
                                     <part>/  (train, val, test, trainval)
                                         fold=<n>/  (cross-validation only)
@@ -179,10 +182,7 @@ class PFundComponentDataHandler(
                                                 step=0/
                                                     _pfeed_metadata.json
                                                     checkpoint.pth
-                                            trading_df/  (the component's own DuckLakeIO of this split,
-                                                          catalog pfeed.db + data/ inside, see TradingStore.datalake;
-                                                          table name is scoped by backtest mode in backtesting)
-                                Outside backtesting there's no split, the model, checkpoints/ and trading_df/ are in the component's dir.
+                                Outside backtesting there's no split, the model and checkpoints/ are in the component's dir.
     """
 
     # the base of the artifacts' metadata, each artifact is stamped with its data model's own, see PFundComponentDataModel.Metadata
@@ -285,16 +285,16 @@ class PFundComponentDataHandler(
             "component_type": component.component_type.to_plural(),
             "component_name": component.name,
         }
-        # in backtesting, bytes artifacts (other than source) are scoped into split subdirs (see BacktestMixin._get_split_dirs).
-        # NOTE: the blob IO has plain dataset dirs, so each value is the dir name itself, e.g. "split=721_1d".
-        # the data artifact (trading_df) is already in those dirs: its IO is the datalake, see TradingStore.datalake;
-        # in backtesting, its table name is scoped by backtest mode so vectorized and event-driven share the split's DuckLake.
+        # in backtesting, artifacts (other than source) are scoped by split (see BacktestMixin._get_split_dirs):
+        # - bytes artifacts (model, checkpoint) land in split subdirs (blob IO uses plain dataset dirs, e.g. "split=721_1d").
+        # - data artifacts (trading_df) share the component's single DuckLake (see TradingStore.datalake),
+        #   with each (split, mode) stored as its own table.
         if data_model.env == Environment.BACKTEST:
             backtest_component = cast("BacktestMixin", component)
+            if data_model.artifact_type != ArtifactType.source:
+                name |= backtest_component._get_split_dirs()
             if data_model.artifact_type == ArtifactType.data:
                 name["mode"] = backtest_component.backtest_mode.lower()
-            elif data_model.artifact_type != ArtifactType.source:
-                name |= backtest_component._get_split_dirs()
         # source is a file of the component's dir, the model a file of its split dir (see _blob_file_name()),
         # checkpoints are their own dataset in the split dir's checkpoints/ dir, partitioned by step
         partition_by: tuple[str, ...] = ()

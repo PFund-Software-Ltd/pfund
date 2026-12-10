@@ -312,7 +312,7 @@ class BacktestMixin(ComponentMixin):
     @override
     def _get_artifact_relative_path(self, artifact_type: ArtifactType) -> Path:
         rel_path = super()._get_artifact_relative_path(artifact_type)
-        if artifact_type == ArtifactType.source:
+        if artifact_type in (ArtifactType.source, ArtifactType.data):
             return rel_path
         return Path(*self._get_split_dirs().values()) / rel_path
 

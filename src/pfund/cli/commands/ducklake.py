@@ -19,7 +19,6 @@ def _resolve_base_path(
     run: str,
     component_type: str,
     component_name: str | None,
-    split_dir: str | None,
 ) -> Path:
     """A component's datalake dir of a run, see TradingStore.setup_lakehouse().
 
@@ -42,7 +41,6 @@ def _resolve_base_path(
         / run.lower()
         / ComponentType(component_type.lower()).to_plural()
         / component_name
-        / (split_dir or "")
         / DataArtifact.TRADING_DF_DIR_NAME
     )
 
@@ -89,12 +87,6 @@ ducklake = create_table_io_command(
             "--component-name",
             default=None,
             help="Component name, e.g. SMACross (the component's dir name)",
-        ),
-        click.option(
-            "--split-dir",
-            default=None,
-            help="The dirs between the component's dir and its trading_df in backtesting, "
-            + "e.g. split=721_1d/train, none outside backtesting",
         ),
     ),
 )
