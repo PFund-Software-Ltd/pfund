@@ -141,11 +141,9 @@ class BacktestModelMixin(BacktestMixin):
     def _get_model_path(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
         """Where the model saved under `split` of the current data setup is stored, whether or not it exists."""
         current_path = self._get_artifact_location(ArtifactType.model)
-        # the model of another split differs only by its split dirs
-        component_dir = current_path.parents[len(self._get_split_dirs())]
-        return component_dir.joinpath(
-            *self._get_split_dirs(split).values(), current_path.name
-        )
+        # the model of another split differs only by its split path
+        component_dir = current_path.parents[len(self._get_split_relative_path().parts)]
+        return component_dir / self._get_split_relative_path(split) / current_path.name
 
     def _find_trained_model(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
         """The saved model to load under `split`, a model that never saw its rows unless it's a train set.

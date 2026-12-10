@@ -36,7 +36,7 @@ def _format_time(stamp: ModelArtifactMetadata) -> str:
 def _iter_split_dirs(component_dir: Path):
     """The split dirs of a component that can hold a model, sorted, e.g. split=721_1d/train, split=WalkForward_1d/train/fold=3.
 
-    See BacktestMixin._get_split_dirs().
+    See BacktestMixin._get_split_relative_path().
     """
     for recipe_dir in _iter_dirs(component_dir):
         if not recipe_dir.name.startswith("split="):

@@ -286,11 +286,11 @@ class BacktestMixin(ComponentMixin):
             raise ValueError(f"cannot locate source file for {source_class.__name__}")
         return Path(source_file)
 
-    def _get_split_dirs(
+    def _get_split_relative_path(
         self, split: tuple[SplitPart, FoldNum | None] | None = None
-    ) -> dict[str, str]:
-        """The split recipe with its grid, the part, and the fold where it says something,
-        e.g. {"split": "split=721_1d", "part": "train"}, {"split": "split=WalkForward_1d", "part": "val", "fold": "fold=3"}.
+    ) -> Path:
+        """The split path relative to the component's dir: recipe with its grid, part, and fold where it says something,
+        e.g. Path("split=721_1d/train"), Path("split=WalkForward_1d/val/fold=3").
 
         The fold is left out where it says nothing: a holdout only has fold 0, trainval and test have none.
         No split in use reads "nosplit", e.g. a child model loaded during build.
@@ -298,23 +298,21 @@ class BacktestMixin(ComponentMixin):
         recipe = self.dataset_splits.recipe
         if split is None:
             split = self.context._active_split
-        dirs = {"split": f"split={recipe.label}_{recipe.split_resolution}"}
+        split_dir = f"split={recipe.label}_{recipe.split_resolution}"
         if split is None:
-            dirs["part"] = "nosplit"
-            return dirs
+            return Path(split_dir, "nosplit")
         part, fold = split
-        dirs["part"] = part
         has_fold = fold is not None and not recipe.is_holdout
         if has_fold:
-            dirs["fold"] = f"fold={fold}"
-        return dirs
+            return Path(split_dir, part, f"fold={fold}")
+        return Path(split_dir, part)
 
     @override
     def _get_artifact_relative_path(self, artifact_type: ArtifactType) -> Path:
         rel_path = super()._get_artifact_relative_path(artifact_type)
         if artifact_type in (ArtifactType.source, ArtifactType.data):
             return rel_path
-        return Path(*self._get_split_dirs().values()) / rel_path
+        return self._get_split_relative_path() / rel_path
 
     @override
     def _add_component[ComponentT: Component](

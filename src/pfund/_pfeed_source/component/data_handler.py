@@ -173,7 +173,7 @@ class PFundComponentDataHandler(
                                 trading_df/  (the component's own DuckLakeIO, catalog pfeed.db + data/ inside,
                                               see TradingStore.datalake; in backtesting, table names are scoped
                                               by split and backtest mode)
-                                split=<recipe>_<split_resolution>/  (backtesting only, e.g. split=721_1d, see BacktestMixin._get_split_dirs)
+                                split=<recipe>_<split_resolution>/  (backtesting only, e.g. split=721_1d, see BacktestMixin._get_split_relative_path)
                                     <part>/  (train, val, test, trainval)
                                         fold=<n>/  (cross-validation only)
                                             _pfeed_metadata.json
@@ -193,6 +193,7 @@ class PFundComponentDataHandler(
     METADATA_SCHEMA_VERSION: ClassVar[int] = 1
     # the name levels of the component's dir, followed by the split dirs and the checkpoints/ dir, see _create_dataset_key()
     _COMPONENT_LEVELS: ClassVar[tuple[str, ...]] = ("component_type", "component_name")
+    _SPLIT_LEVELS: ClassVar[tuple[str, ...]] = ("split", "part", "fold")
 
     def __init__(
         self,
@@ -285,14 +286,20 @@ class PFundComponentDataHandler(
             "component_type": component.component_type.to_plural(),
             "component_name": component.name,
         }
-        # in backtesting, artifacts (other than source) are scoped by split (see BacktestMixin._get_split_dirs):
+        # in backtesting, artifacts (other than source) are scoped by split (see BacktestMixin._get_split_relative_path):
         # - bytes artifacts (model, checkpoint) land in split subdirs (blob IO uses plain dataset dirs, e.g. "split=721_1d").
         # - data artifacts (trading_df) share the component's single DuckLake (see TradingStore.datalake),
         #   with each (split, mode) stored as its own table.
         if data_model.env == Environment.BACKTEST:
             backtest_component = cast("BacktestMixin", component)
             if data_model.artifact_type != ArtifactType.source:
-                name |= backtest_component._get_split_dirs()
+                name |= dict(
+                    zip(
+                        self._SPLIT_LEVELS,
+                        backtest_component._get_split_relative_path().parts,
+                        strict=False,
+                    )
+                )
             if data_model.artifact_type == ArtifactType.data:
                 name["mode"] = backtest_component.backtest_mode.lower()
         # source is a file of the component's dir, the model a file of its split dir (see _blob_file_name()),
@@ -535,7 +542,7 @@ class PFundComponentDataHandler(
             )
             if not is_split_dirs:
                 raise not_an_artifact
-            name |= dict(zip(("split", "part", "fold"), split_dirs, strict=False))
+            name |= dict(zip(self._SPLIT_LEVELS, split_dirs, strict=False))
         if artifact_dir is not None:
             name["artifact"] = artifact_dir
         partition: list[str | int] = []
