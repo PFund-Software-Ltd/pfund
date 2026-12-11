@@ -122,18 +122,17 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
         """Read pfund's metadata.json of the component, None if it isn't stored.
 
         metadata.json describes the component (one per run per component), not an artifact,
-        so it is read here instead of being returned by retrieve().
+        so it is read here instead of being returned by load_artifact().
         Values come back as JSON types, e.g. dates as ISO strings.
         """
         # metadata.json's key doesn't depend on the artifact type, any artifact's handler locates it,
         # source is used since every component has one
-        artifact_type = ArtifactType.source
-        data_model = self.create_data_model(
-            component, artifact_type, project=project, run=run
-        )
-        handler = data_model.DataHandler(
-            data_model=data_model,
-            io=self._resolve_artifact_io(data_model),
+        handler = self._create_data_handler(
+            component,
+            ArtifactType.source,
+            project=project,
+            run=run,
+            checkpoint_step=None,
         )
         return handler._read_component_metadata()
 
@@ -300,14 +299,21 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
                 f"data artifact of '{component.name}' must be a polars LazyFrame, got {type(data).__name__}"
             )
         # an artifact is one partition: the data artifact is unpartitioned, a bytes artifact is read by its own partition
-        artifact_metadata = next(iter(metadata.values()), None)
+        partition, artifact_metadata = next(iter(metadata.items()), ((), None))
         if isinstance(data, bytes):
+            loaded_step = (
+                partition[0]
+                if artifact_type == ArtifactType.checkpoint
+                and partition
+                and isinstance(partition[0], int)
+                else checkpoint_step
+            )
             self._log_loaded(
                 component,
                 artifact_type,
                 handler.resolve_artifact_path(artifact_path),
                 artifact_metadata,
-                checkpoint_step,
+                loaded_step,
             )
         if not include_metadata:
             return data

@@ -48,7 +48,7 @@ class PFundBaseFeed[
         # using ray is not allowed, component is included in request and it can't be pickled
         if num_workers is not None:
             raise ValueError(
-                f"{self.name}'s component feed doesn't support Ray, num_workers must be None"
+                f"{type(self).__name__} doesn't support Ray, num_workers must be None"
             )
 
     def _get_default_transformations(

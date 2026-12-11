@@ -177,7 +177,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         )
 
     def _get_run_identity(self) -> str:
-        """What makes two executions the same run: the data range and every component's code and setup.
+        """What makes two executions the same run: the data range, every component's code and setup, and simulated accounts.
 
         Like mtflow, the folder is named by the run name (default_run or e.g. run_001), and the run's identity,
         like mtflow's run_id, is kept separately (in identity.json, since backtesting has no pfund.db).
@@ -186,11 +186,23 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
 
         from pfund_kit.utils.json import stable_dumps
 
+        from pfund.simulated.simulated_account import SimulatedAccount
+
         payload = {
             "data_start": self.context.data_start,
             "data_end": self.context.data_end,
             "components": {
                 name: strategy.get_artifact_stamp()
+                for name, strategy in sorted(self._strategies.items())
+            },
+            "accounts": {
+                name: [
+                    account.to_dict()
+                    for account in sorted(
+                        strategy.get_accounts(), key=lambda a: a.name
+                    )
+                    if isinstance(account, SimulatedAccount)
+                ]
                 for name, strategy in sorted(self._strategies.items())
             },
         }
@@ -211,14 +223,14 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         if is_default_run:
             # also clears what an older pfund stored without an identity, silently
             reason = (
-                "it holds another run (different code, setup or data range)"
+                "it holds another run (different code, setup, accounts or data range)"
                 if stored_identity is not None
                 else None
             )
             self._clear_run(reason=reason)
         elif stored_identity is not None:
             raise RuntimeError(
-                f"run {run!r} holds another run (different code, setup or data range), use a new run"
+                f"run {run!r} holds another run (different code, setup, accounts or data range), use a new run"
             )
         self._feed.save_run_identity(identity)
 

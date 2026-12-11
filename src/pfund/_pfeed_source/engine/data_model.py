@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from pfund._pfeed_source.base.data_model import PFundBaseDataModel
 from pfund._pfeed_source.engine.data_handler import PFundEngineDataHandler

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal, override
+from typing import TYPE_CHECKING, Any, Literal, override
 
 if TYPE_CHECKING:
     from pfund_blocks.typing import AccountName, Currency, ProductName, TradingVenue
@@ -69,6 +69,16 @@ class SimulatedAccount(BaseAccount):
     @property
     def positions(self) -> dict[ProductName, Decimal]:
         return self._positions
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "venue": str(self.venue),
+            "name": self.name,
+            "balances": {ccy: str(amt) for ccy, amt in sorted(self._balances.items())},
+            "positions": {
+                pdt: str(amt) for pdt, amt in sorted(self._positions.items())
+            },
+        }
 
     @override
     def __str__(self) -> str:

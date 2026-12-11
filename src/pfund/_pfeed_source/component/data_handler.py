@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 import datetime
 import json
+import os
 from functools import cached_property
 from pathlib import Path
 
@@ -404,7 +405,6 @@ class PFundComponentDataHandler(
             return None
         return json.loads(blobs[()])
 
-    # NOTE: named df to match BaseDataHandler.write_batch(), but a bytes artifact is bytes
     def write_batch(self, data: pl.DataFrame | bytes) -> None:
         """Writes the component's artifact, and pfund's metadata.json with the source artifact.
 
@@ -473,9 +473,11 @@ class PFundComponentDataHandler(
             )
         path = Path(artifact_path).expanduser()
         if path.is_absolute():
-            return path
+            return Path(os.path.normpath(path))
         # component_path starts with the runs dir, see PFundBaseDataModel.project_path
-        return runs_dir.parent / self._data_model.component_path / path
+        return Path(
+            os.path.normpath(runs_dir.parent / self._data_model.component_path / path)
+        )
 
     def _create_dataset_key_from_path(
         self, path: Path

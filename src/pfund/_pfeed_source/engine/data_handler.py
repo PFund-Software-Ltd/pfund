@@ -6,7 +6,7 @@ if TYPE_CHECKING:
     import polars as pl
     from pfeed.io.base_io import BaseIO, Partition
 
-    from pfund._pfeed_source.engine.data_model import PFundEngineDataModel  # noqa: F401, used as a string forward reference in the class bases
+    from pfund._pfeed_source.engine.data_model import PFundEngineDataModel
 
 import json
 

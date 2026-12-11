@@ -26,7 +26,6 @@ class PFundBaseDataModel(BaseDataModel):
     def _validate_env(cls, v: str | Environment) -> Environment:
         return Environment(v.upper())
 
-    # also lowered by PFundBaseRequest, here too since create_data_model() doesn't go through a request
     @field_validator("project", "run", mode="before")
     @classmethod
     def _lower_names(cls, value: str) -> str:
