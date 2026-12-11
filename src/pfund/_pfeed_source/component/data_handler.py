@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 import datetime
 import json
 import os
+import re
 from functools import cached_property
 from pathlib import Path
 
@@ -294,10 +295,17 @@ class PFundComponentDataHandler(
         if data_model.env == Environment.BACKTEST:
             backtest_component = cast("BacktestMixin", component)
             if data_model.artifact_type != ArtifactType.source:
+                split_parts = backtest_component._get_split_relative_path().parts
+                if data_model.artifact_type == ArtifactType.data:
+                    # DuckLake falls back to a UUID directory name if a table name contains characters
+                    # outside [A-Za-z0-9_-] (e.g. "=" in "split=721_1d"/"fold=0" or "." in "72.5-17.5-10").
+                    split_parts = tuple(
+                        re.sub(r"[^A-Za-z0-9_-]", "_", part) for part in split_parts
+                    )
                 name |= dict(
                     zip(
                         self._SPLIT_LEVELS,
-                        backtest_component._get_split_relative_path().parts,
+                        split_parts,
                         strict=False,
                     )
                 )
@@ -548,7 +556,9 @@ class PFundComponentDataHandler(
         if artifact_dir is not None:
             name["artifact"] = artifact_dir
         partition: list[str | int] = []
-        for level, part in zip(key.partition_columns, parts[-num_partitions - 1 : -1], strict=True):
+        for level, part in zip(
+            key.partition_columns, parts[-num_partitions - 1 : -1], strict=True
+        ):
             value = part.removeprefix(f"{level}=")
             if value == part:
                 raise ValueError(f"{path} has no {level}= dir, expected {expected}")
