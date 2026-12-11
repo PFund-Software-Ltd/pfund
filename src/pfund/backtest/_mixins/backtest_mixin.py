@@ -39,7 +39,25 @@ from pfund.signals import Signals
 
 class BacktestDataFrame(ProductBacktestMixin, PortfolioBacktestMixin, pl.DataFrame):
     """Annotation-only type: at runtime the df is a plain native DataFrame
-    whose class has the backtest methods attached by _setup_backtest_df_for_vectorized_mode()."""
+    whose class has the backtest methods attached by _preprocess_for_vectorized_backtest().
+
+    Wrap the df in the strategy's backtest(X) so type checkers see the backtest methods:
+
+        def backtest(self, X: pl.DataFrame) -> pl.DataFrame:
+            X = X.with_columns(...)
+            return (
+                pf.BacktestDataFrame(X)
+                .create_signal(...)
+                .open_position(...)
+                .close_position(...)
+                .backtest()
+            )
+    """
+
+    def __new__(cls, df: pl.DataFrame) -> Self:
+        # no-op at runtime: returns df itself (not an instance of cls, so
+        # pl.DataFrame.__init__ never runs, nothing is constructed or copied)
+        return cast("Self", df)
 
     # Both mixins define backtest() with different signatures; at runtime only
     # one is attached (by create_signal() or create_weight()). This merged stub
