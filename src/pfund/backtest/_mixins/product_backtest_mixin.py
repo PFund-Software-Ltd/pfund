@@ -8,8 +8,21 @@ import narwhals as nw
 import numpy as np
 from narwhals.typing import IntoDataFrameT, IntoSeries
 
-from pfund.backtest.product_backtest_kernel import backtest_loop_kernel
+from pfund.backtest.product_backtest_kernel import (
+    BUY_SIGNAL,
+    CLOSE_LONG_SIGNAL,
+    CLOSE_SHORT_SIGNAL,
+    CLOSE_SIGNAL,
+    SELL_SIGNAL,
+    backtest_loop_kernel,
+)
 from pfund.components.bar_dataframe import PIVOT_COLS
+
+_ALLOWED_SIGNALS = np.array(
+    [BUY_SIGNAL, SELL_SIGNAL, CLOSE_SIGNAL, CLOSE_SHORT_SIGNAL, CLOSE_LONG_SIGNAL],
+    dtype=np.float64,
+)
+_SIGNAL_ATOL = 1e-6
 
 # what a registration is keyed by, minus its data_range: a (product, resolution)
 # combo for product backtesting, a bare product string for portfolio
@@ -147,6 +160,52 @@ def _to_float64(series: nw.Series) -> np.ndarray:
     """Convert a narwhals Series to a numpy float64 array."""
     arr = series.to_numpy()
     return arr.astype(np.float64, copy=False)
+
+
+def _cond_to_bool(cond: IntoSeries | None, n: int, name: str) -> np.ndarray:
+    """Convert an optional boolean condition Series to a positional bool array."""
+    if cond is None:
+        return np.zeros(n, dtype=np.bool_)
+    nw_series = nw.from_native(cond, series_only=True)
+    if len(nw_series) != n:
+        raise ValueError(
+            f"'{name}' length ({len(nw_series)}) does not match dataframe length ({n}). "
+            f"Ensure '{name}' has the same number of rows as the dataframe."
+        )
+    if nw_series.dtype != nw.Boolean:
+        raise ValueError(
+            f"'{name}' must be a boolean series, got dtype {nw_series.dtype}"
+        )
+    return nw_series.fill_null(False).to_numpy().astype(np.bool_, copy=False)
+
+
+def _normalize_signal_array(signal_series: nw.Series, n: int) -> np.ndarray:
+    """Validate and snap a user signal Series to canonical float64 codes.
+
+    Matches non-null/non-NaN values to the nearest allowed code in
+    ``{1, -1, 0, 0.1, -0.1}`` within ``_SIGNAL_ATOL`` (handling e.g. float32
+    inputs where 0.1 is 0.100000001...) and writes the exact float64 code.
+    """
+    if len(signal_series) != n:
+        raise ValueError(
+            f"'signal' length ({len(signal_series)}) does not match dataframe length ({n}). "
+            "Ensure 'signal' has the same number of rows as the dataframe."
+        )
+    arr = _to_float64(signal_series)
+    out = np.full(n, np.nan, dtype=np.float64)
+    valid_mask = ~np.isnan(arr)
+    if not valid_mask.any():
+        return out
+    vals = arr[valid_mask]
+    diffs = np.abs(vals[:, None] - _ALLOWED_SIGNALS[None, :])
+    nearest_idx = np.argmin(diffs, axis=1)
+    min_diff = diffs[np.arange(len(vals)), nearest_idx]
+    if not np.all(min_diff <= _SIGNAL_ATOL):
+        raise ValueError(
+            "'signal' must only contain 1, -1, 0, 0.1, -0.1, null"
+        )
+    out[valid_mask] = _ALLOWED_SIGNALS[nearest_idx]
+    return out
 
 
 def _slice_series_to_data_range[T: IntoSeries | int | float | None](
@@ -369,19 +428,33 @@ class ProductBacktestMixin:
         self: IntoDataFrameT,
         buy_condition: IntoSeries | None = None,
         sell_condition: IntoSeries | None = None,
+        close_condition: IntoSeries | None = None,
+        close_long_condition: IntoSeries | None = None,
+        close_short_condition: IntoSeries | None = None,
         signal: IntoSeries | None = None,
         first_only: bool = False,
         data_range: tuple[datetime.date, datetime.date] | None = None,
     ) -> IntoDataFrameT:
         """
-        A signal is defined as a sequence of 1s and -1s, where 1 means a buy signal and -1 means a sell signal.
+        A signal is a sequence of float64 codes (plus null/NaN = hold):
+            +1.0 : buy (open long, or flip short → long)
+            -1.0 : sell (open short, or flip long → short)
+             0.0 : flatten any open position (no-op if flat)
+            +0.1 : close short only (buy-to-close; no-op if long or flat)
+            -0.1 : close long only (sell-to-close; no-op if short or flat)
+
         All series arguments are native series (pandas or polars), matching the dataframe's backend.
         Args:
-            buy_condition: condition to create a buy signal 1
-            sell_condition: condition to create a sell signal -1
-            signal: provides self-defined signals, buy_condition and sell_condition are ignored if provided
-            first_only: only the first signal is remained in each signal sequence
-                useful when only the first signal is treated as a true signal
+            buy_condition: boolean condition to create a buy signal (+1.0)
+            sell_condition: boolean condition to create a sell signal (-1.0)
+            close_condition: boolean condition to flatten any open position (0.0)
+            close_long_condition: boolean condition to close an open long position (-0.1)
+            close_short_condition: boolean condition to close an open short position (+0.1)
+            signal: provides self-defined signals in {1, -1, 0, 0.1, -0.1, null};
+                condition arguments are ignored if provided. Values are matched
+                within 1e-6 to handle float32 precision.
+            first_only: only the first signal is retained in each consecutive run
+                of identical non-null signals (value-based thinning).
             data_range: (start_date, end_date), both inclusive — the rows this
                 call covers (one time SEGMENT of the combo). Conditions/signals
                 (incl. first_only thinning) are still computed over the WHOLE
@@ -419,63 +492,76 @@ class ProductBacktestMixin:
             df,
             data_range,
         )
+        n = len(df)
 
-        # compute signal series
+        # compute signal array
         if signal is None:
-            if buy_condition is None and sell_condition is None:
-                raise ValueError("Either buy or sell condition must be provided")
-            if buy_condition is not None and sell_condition is not None:
-                buy = nw.from_native(buy_condition, series_only=True)
-                sell = nw.from_native(sell_condition, series_only=True)
-                overlaps = buy & sell
-                if overlaps.any():
-                    raise ValueError(
-                        "Overlapping buy and sell condition detected.\n"
-                        + "Please make sure that buy and sell conditions are mutually exclusive."
-                    )
-                df = df.with_columns(buy.alias("_buy"), sell.alias("_sell"))
-                df = df.with_columns(
-                    nw.when(nw.col("_buy"))
-                    .then(1)
-                    .when(nw.col("_sell"))
-                    .then(-1)
-                    .otherwise(None)
-                    .alias("signal")
-                ).drop("_buy", "_sell")
-            else:
-                if buy_condition is not None:
-                    cond, value = nw.from_native(buy_condition, series_only=True), 1
-                else:
-                    assert sell_condition is not None
-                    cond, value = nw.from_native(sell_condition, series_only=True), -1
-                df = df.with_columns(cond.alias("_cond"))
-                df = df.with_columns(
-                    nw.when(nw.col("_cond")).then(value).otherwise(None).alias("signal")
-                ).drop("_cond")
+            if (
+                buy_condition is None
+                and sell_condition is None
+                and close_condition is None
+                and close_long_condition is None
+                and close_short_condition is None
+            ):
+                raise ValueError(
+                    "At least one condition (buy, sell, close, close_long, close_short) must be provided"
+                )
+            buy_arr = _cond_to_bool(buy_condition, n, "buy_condition")
+            sell_arr = _cond_to_bool(sell_condition, n, "sell_condition")
+            close_arr = _cond_to_bool(close_condition, n, "close_condition")
+            close_long_arr = _cond_to_bool(
+                close_long_condition, n, "close_long_condition"
+            )
+            close_short_arr = _cond_to_bool(
+                close_short_condition, n, "close_short_condition"
+            )
+
+            if (buy_arr & sell_arr).any():
+                raise ValueError(
+                    "Overlapping buy and sell condition detected.\n"
+                    + "Please make sure that buy and sell conditions are mutually exclusive."
+                )
+            if (buy_arr & close_arr).any() or (sell_arr & close_arr).any():
+                raise ValueError(
+                    "Overlapping buy/sell and close condition detected.\n"
+                    + "Please make sure that buy/sell and close conditions are mutually exclusive."
+                )
+            if (buy_arr & close_long_arr).any():
+                raise ValueError(
+                    "Overlapping buy and close_long condition detected.\n"
+                    + "Please make sure that buy and close_long conditions are mutually exclusive."
+                )
+            if (sell_arr & close_short_arr).any():
+                raise ValueError(
+                    "Overlapping sell and close_short condition detected.\n"
+                    + "Please make sure that sell and close_short conditions are mutually exclusive."
+                )
+
+            # Deterministic collapse of valid overlaps:
+            #   buy (+ close_short)          → +1.0
+            #   sell (+ close_long)          → -1.0
+            #   close | (close_long & short) →  0.0
+            #   close_short                  → +0.1
+            #   close_long                   → -0.1
+            signal_arr = np.full(n, np.nan, dtype=np.float64)
+            signal_arr[close_long_arr] = CLOSE_LONG_SIGNAL
+            signal_arr[close_short_arr] = CLOSE_SHORT_SIGNAL
+            signal_arr[close_arr | (close_long_arr & close_short_arr)] = CLOSE_SIGNAL
+            signal_arr[sell_arr] = SELL_SIGNAL
+            signal_arr[buy_arr] = BUY_SIGNAL
         else:
             signal_series = nw.from_native(signal, series_only=True)
-            if not signal_series.drop_nulls().unique().is_in([1, -1]).all():
-                raise ValueError("'signal' must only contain 1, -1, null")
-            df = df.with_columns(signal_series.alias("signal"))
-
-        # _signal_change: True where the forward-filled signal differs from its
-        # previous value. The df is a single combo, so no per-combo scoping is needed.
-        signal_ffill = nw.col("signal").fill_null(strategy="forward")
-        df = df.with_columns(
-            (
-                (signal_ffill != signal_ffill.shift(1)).fill_null(True)
-                & ~signal_ffill.is_null()
-            ).alias("_signal_change")
-        )
+            signal_arr = _normalize_signal_array(signal_series, n)
 
         if first_only:
-            df = df.with_columns(
-                nw.when(nw.col("_signal_change"))
-                .then(nw.col("signal"))
-                .otherwise(None)
-                .alias("signal")
-            )
-        signal_arr = _to_float64(df.get_column("signal"))
+            # Value-based thinning: keep the first bar of each consecutive run
+            # of identical non-nan signals (sign-based thinning would wrongly
+            # drop -1 in [+1, -0.1, -1]).
+            non_nan_idx = np.flatnonzero(~np.isnan(signal_arr))
+            if len(non_nan_idx) > 1:
+                vals = signal_arr[non_nan_idx]
+                is_dup = vals[1:] == vals[:-1]
+                signal_arr[non_nan_idx[1:][is_dup]] = np.nan
 
         # register signal series and its target dates
         _registry[key] = {
@@ -498,8 +584,6 @@ class ProductBacktestMixin:
         order_price: IntoSeries | None = None,
         order_quantity: IntoSeries | int | float = 1,
         first_only: bool = False,
-        long_only: bool = False,
-        short_only: bool = False,
         fill_price: Literal["open", "close"] = "close",
     ) -> IntoDataFrameT:
         """
@@ -525,14 +609,12 @@ class ProductBacktestMixin:
             order_price: price to place the order.
                 If None, use 'close' price (market order).
                 A Series may contain nan = no order on that bar; this also
-                gates long_only/short_only closes — a nan on a close bar
+                gates close-only signals (0, 0.1, -0.1) — a nan on a close bar
                 means hold through the signal (stops stay live).
-            order_quantity: quantity to place the order.
-            first_only: first trade only, do not trade after the first trade until signal changes
-            long_only: orders in signal=-1 only close the existing long position, the position will not be flipped
-                useful for long-only strategy with signal=-1 to close the position
-            short_only: orders in signal=1 only close the existing short position, the position will not be flipped
-                useful for short-only strategy with signal=1 to close the position
+            order_quantity: quantity to place the order (ignored for close-only signals).
+            first_only: first entry/flip trade only per sign-based signal streak;
+                do not place another entry/flip until sign(signal) changes.
+                Close-only signals (0, 0.1, -0.1) are never blocked by first_only.
             fill_price: fill price for market orders.
                 An order is placed at bar N's close. 'close' fills at bar N's close price,
                 'open' fills at bar N+1's open price.
@@ -541,8 +623,6 @@ class ProductBacktestMixin:
                 In-range limit orders fill at their limit price.
                 Default is 'close', which avoids gap exposure (e.g. overnight gaps on daily bars).
         """
-        if long_only and short_only:
-            raise ValueError("Cannot be long_only and short_only at the same time")
         if fill_price not in ("open", "close"):
             raise ValueError("'fill_price' must be 'open' or 'close'")
         # bool is an int subclass: True would silently become quantity 1.0
@@ -573,8 +653,6 @@ class ProductBacktestMixin:
             "order_price": order_price,
             "order_quantity": order_quantity,
             "first_only": first_only,
-            "long_only": long_only,
-            "short_only": short_only,
             "fill_price": fill_price,
         }
         return self
@@ -790,8 +868,6 @@ class ProductBacktestMixin:
             order_price_arr = np.full(num_rows, np.nan)
             order_quantity_arr = np.full(num_rows, np.nan)
             first_only_arr = np.zeros(num_rows, dtype=np.bool_)
-            long_only_arr = np.zeros(num_rows, dtype=np.bool_)
-            short_only_arr = np.zeros(num_rows, dtype=np.bool_)
             take_profit_arr = np.full(num_rows, np.nan)
             stop_loss_arr = np.full(num_rows, np.nan)
             time_window_arr = np.full(num_rows, -1, dtype=np.int64)
@@ -823,8 +899,6 @@ class ProductBacktestMixin:
                 )
                 open_inputs, close_inputs = reg["open"], reg["close"]
                 first_only_arr[seg_start:seg_end] = open_inputs["first_only"]
-                long_only_arr[seg_start:seg_end] = open_inputs["long_only"]
-                short_only_arr[seg_start:seg_end] = open_inputs["short_only"]
                 # fill_price: convert 'open'/'close' to bool for numba
                 # (True = fill at open)
                 market_fill_at_open_arr[seg_start:seg_end] = (
@@ -874,8 +948,6 @@ class ProductBacktestMixin:
                 order_price_arr,
                 order_quantity_arr,
                 first_only_arr,
-                long_only_arr,
-                short_only_arr,
                 take_profit_arr,
                 stop_loss_arr,
                 time_window_arr,

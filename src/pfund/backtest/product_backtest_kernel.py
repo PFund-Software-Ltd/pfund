@@ -10,6 +10,13 @@ except ImportError as exc:
     ) from exc
 
 
+BUY_SIGNAL = 1.0
+SELL_SIGNAL = -1.0
+CLOSE_SIGNAL = 0.0
+CLOSE_SHORT_SIGNAL = 0.1
+CLOSE_LONG_SIGNAL = -0.1
+
+
 @jit(nopython=True, cache=True)
 def backtest_loop_kernel(
     # OHLCV arrays (float64[N])
@@ -18,7 +25,8 @@ def backtest_loop_kernel(
     low_arr: NDArray[np.float64],
     close_arr: NDArray[np.float64],
     volume_arr: NDArray[np.float64],
-    # signal from create_signal() — already computed vectorized (float64[N]: 1.0, -1.0, nan)
+    # signal from create_signal() — already computed vectorized
+    # (float64[N]: 1.0, -1.0, 0.0, 0.1, -0.1, nan)
     signal_arr: NDArray[np.float64],
     # universe membership (bool[N]): True where a create_signal() segment
     # registered this bar, False on uncovered bars. On a False bar, pending
@@ -34,8 +42,6 @@ def backtest_loop_kernel(
     order_price_arr: NDArray[np.float64],  # user-specified or close prices
     order_quantity_arr: NDArray[np.float64],  # broadcast to array beforehand
     first_only_arr: NDArray[np.bool_],
-    long_only_arr: NDArray[np.bool_],
-    short_only_arr: NDArray[np.bool_],
     # close_position inputs — per-bar arrays, read at the STOP-PLACEMENT bar
     take_profit_arr: NDArray[np.float64],  # nan = disabled
     stop_loss_arr: NDArray[np.float64],  # nan = disabled
@@ -109,11 +115,16 @@ def backtest_loop_kernel(
         2. Record position state for this bar. Update trailing stop's
            best_price_since_entry using bar's high (long) or low (short).
 
-        3. Detect signal change: if signal[i] differs from the last
-           forward-filled signal, reset has_traded_in_streak.
+        3. Detect streak change: a streak changes when sign(signal[i]) differs
+           from the last non-nan signal's sign (+1 for +1/+0.1, -1 for -1/-0.1,
+           0 for 0.0). On a streak change, reset has_traded_in_streak.
 
         4. Place new orders based on signal[i], to be filled at bar i+1.
-           Blocked if first_only and already traded in streak.
+           - ±1.0: open or flip (blocked if first_only and already traded in
+             streak).
+           - 0.0 / +0.1 / -0.1: close-only (flatten any / close short / close
+             long); ignore order_quantity, never blocked by first_only, and
+             their fills do not set has_traded_in_streak.
            Note: step 3's reset ensures fills from old-streak pending orders
            don't block the new streak.
 
@@ -162,7 +173,8 @@ def backtest_loop_kernel(
     # but using prev_close (the close price of the bar where the order was placed).
     pending_order_price = np.nan
     pending_order_size = np.nan
-    pending_order_side = np.nan  # +1.0 or -1.0 (signal direction of the order)
+    pending_order_side = np.nan  # +1.0 (buy) or -1.0 (sell)
+    pending_order_is_close_only = False
     has_pending_order = False
     # Pending stop prices (SL and TP checked separately, SL has priority per limitation #5)
     pending_sl_price = np.nan
@@ -172,13 +184,13 @@ def backtest_loop_kernel(
     # Pending time_window close
     pending_tw_close = False
 
-    # Signal tracking (forward-fill based, matching create_signal's _signal_change logic)
-    last_signal_ffill = np.nan  # last non-nan signal value seen
+    # Signal streak tracking (sign-based: +1 for +1/+0.1, -1 for -1/-0.1, 0 for 0.0)
+    last_signal_sign = 0.0
     has_last_signal = False
 
     # Per-signal-streak tracking
     has_traded_in_streak = (
-        False  # for first_only: block orders after first trade in streak
+        False  # for first_only: block entry/flip orders after first entry in streak
     )
 
     # ============================
@@ -471,15 +483,18 @@ def backtest_loop_kernel(
                         if position != 0.0 and is_sign_diff:
                             best_price_since_entry = trade_price
 
-                        # Mark that a trade occurred (only for signal-driven trades,
-                        # not automatic closes like SL/TP/TW). If signal changes at
+                        # Mark that an entry/flip trade occurred in this streak
+                        # (close-only fills from 0/±0.1 and automatic closes like
+                        # SL/TP/TW do not count). If the signal sign changes at
                         # this bar, step 3 will reset this before order placement.
-                        has_traded_in_streak = True
+                        if not pending_order_is_close_only:
+                            has_traded_in_streak = True
 
             # Clear all pending orders (whether filled or not — unfilled orders are cancelled)
             pending_order_price = np.nan
             pending_order_size = np.nan
             pending_order_side = np.nan
+            pending_order_is_close_only = False
             has_pending_order = False
             pending_sl_price = np.nan
             pending_tp_price = np.nan
@@ -524,25 +539,35 @@ def backtest_loop_kernel(
                     best_price_since_entry = l
 
         # ================================================================
-        # STEP 3+4: Detect signal change and place new orders
+        # STEP 3+4: Detect streak change and place new orders
         # ================================================================
-        # Forward-fill signal: if current signal is non-nan and differs from
-        # the last forward-filled value, it's a new signal streak.
-        # Orders placed at end of bar i, to be filled at bar i+1.
+        # Sign-based streak tracking: a streak changes when sign(sig) differs
+        # from the last non-nan signal's sign (+1 for +1/+0.1, -1 for -1/-0.1,
+        # 0 for 0.0). Orders placed at end of bar i, to be filled at bar i+1.
         if not np.isnan(sig):
-            if not has_last_signal or sig != last_signal_ffill:
-                last_signal_ffill = sig
+            if sig > 0.0:
+                sig_sign = 1.0
+            elif sig < 0.0:
+                sig_sign = -1.0
+            else:
+                sig_sign = 0.0
+
+            if not has_last_signal or sig_sign != last_signal_sign:
+                last_signal_sign = sig_sign
                 has_last_signal = True
                 # Reset per-streak state
                 has_traded_in_streak = False
-            # Check if we can place an order
+
+            is_close_only = abs(sig) < 1.0
+
+            # Check if we can place an order.
+            # first_only gates entry/flip orders (±1.0) within a streak;
+            # close-only signals (0.0, ±0.1) are never blocked by first_only.
+            # The streak state is global; the per-bar flag only gates it — so
+            # a streak that already traded under first_only=False stays blocked
+            # when a later segment turns the flag on, until the signal sign changes.
             can_order = True
-            if first_only_arr[i] and has_traded_in_streak:
-                # first_only: only one trade per signal streak. The streak
-                # state is global (value-based ffill detection); the per-bar
-                # flag only gates it — so a streak that already traded under
-                # first_only=False stays blocked when a later segment turns
-                # the flag on, until the signal changes.
+            if first_only_arr[i] and has_traded_in_streak and not is_close_only:
                 can_order = False
 
             if can_order:
@@ -556,18 +581,20 @@ def backtest_loop_kernel(
                 # columns stay nan like every other no-instruction path
                 # (a nan-priced order could never fill anyway: all fill
                 # checks compare against nan → False)
-                if long_only_arr[i] and sig == -1.0:
-                    # Long-only close: sell exactly the current long position
-                    if position > 0.0 and not np.isnan(order_px):
-                        order_size = -position
-                        has_order = True
-                elif short_only_arr[i] and sig == 1.0:
-                    # Short-only close: buy exactly the current short position
-                    if position < 0.0 and not np.isnan(order_px):
+                if is_close_only:
+                    # Close-only signals ignore order_quantity:
+                    #   0.0  → flatten any open position
+                    #   0.1  → close short only (buy-to-close)
+                    #  -0.1  → close long only (sell-to-close)
+                    if not np.isnan(order_px) and (
+                        (sig == CLOSE_SIGNAL and position != 0.0)
+                        or (sig == CLOSE_SHORT_SIGNAL and position < 0.0)
+                        or (sig == CLOSE_LONG_SIGNAL and position > 0.0)
+                    ):
                         order_size = -position
                         has_order = True
                 else:
-                    # Normal order: signal * quantity (skip if NaN price or qty → no order on this bar)
+                    # Normal order (±1.0): signal * quantity (skip if NaN price or qty → no order on this bar)
                     if not np.isnan(order_px) and not np.isnan(order_qty):
                         order_size = sig * order_qty
                         # Add offset to close existing opposite position before opening new
@@ -580,13 +607,13 @@ def backtest_loop_kernel(
 
                 if has_order:
                     # Record the order output
-                    # order_price = abs(signal) * user_order_price (matches vectorized)
                     order_price_out[i] = order_px
                     order_size_out[i] = order_size
                     # Store as pending for next bar
                     pending_order_price = order_px
                     pending_order_size = order_size
-                    pending_order_side = sig
+                    pending_order_side = 1.0 if order_size > 0.0 else -1.0
+                    pending_order_is_close_only = is_close_only
                     has_pending_order = True
 
         # ================================================================

@@ -79,8 +79,6 @@ class KernelInputs(NamedTuple):
     order_price: Any
     order_quantity: Any
     first_only: Any
-    long_only: Any
-    short_only: Any
     take_profit: Any
     stop_loss: Any
     time_window: Any
@@ -437,8 +435,6 @@ class TestKernelInputs:
         bool_fields = {
             "in_universe",
             "first_only",
-            "long_only",
-            "short_only",
             "market_fill_at_open",
             "exit_market_fill_at_open",
         }
@@ -464,8 +460,6 @@ class TestKernelInputs:
         eq(call.order_price, [100, 101, 102, 103, 104, 105])
         eq(call.order_quantity, [1] * N)
         eq_bool(call.first_only, "FFFFFF")
-        eq_bool(call.long_only, "FFFFFF")
-        eq_bool(call.short_only, "FFFFFF")
         eq(call.take_profit, [NAN] * N)
         eq(call.stop_loss, [NAN] * N)
         eq(call.trailing_stop, [NAN] * N)
@@ -481,7 +475,6 @@ class TestKernelInputs:
             open_kwargs={
                 "order_quantity": 2.5,
                 "first_only": True,
-                "long_only": True,
                 "fill_price": "open",
             },
             close_kwargs={
@@ -495,8 +488,6 @@ class TestKernelInputs:
         (call,) = kernel_inputs()
         eq(call.order_quantity, [2.5] * N)
         eq_bool(call.first_only, "TTTTTT")
-        eq_bool(call.long_only, "TTTTTT")
-        eq_bool(call.short_only, "FFFFFF")
         eq(call.take_profit, [0.1] * N)
         eq(call.stop_loss, [0.05] * N)
         eq(call.trailing_stop, [NAN] * N)
@@ -516,17 +507,13 @@ class TestKernelInputs:
         eq_bool(call.market_fill_at_open, "TTTTTT")
         eq_bool(call.exit_market_fill_at_open, "FFFFFF")
 
-    def test_short_only_and_trailing_stop(
+    def test_trailing_stop(
         self, kernel_inputs: Callable[[], list[KernelInputs]]
     ):
         df = make_df()
-        configure(
-            df, open_kwargs={"short_only": True}, close_kwargs={"trailing_stop": 0.02}
-        )
+        configure(df, close_kwargs={"trailing_stop": 0.02})
         Mixin.backtest(df)
         (call,) = kernel_inputs()
-        eq_bool(call.short_only, "TTTTTT")
-        eq_bool(call.long_only, "FFFFFF")
         eq(call.trailing_stop, [0.02] * N)
         eq(call.stop_loss, [NAN] * N)
 
@@ -583,7 +570,7 @@ class TestSegments:
             df,
             signal=signal,
             data_range=rows(0, 2),
-            open_kwargs={"order_quantity": 1, "long_only": True, "fill_price": "open"},
+            open_kwargs={"order_quantity": 1, "fill_price": "open"},
             close_kwargs={"take_profit": 0.1, "time_window": 4},
         )
         configure(
@@ -599,7 +586,6 @@ class TestSegments:
         eq_bool(call.in_universe, "TTTTTT")
         eq(call.order_quantity, [1, 1, 1, 5, 5, 5])
         eq(call.order_price, [100, 101, 102, 103, 104, 105])
-        eq_bool(call.long_only, "TTTFFF")
         eq_bool(call.first_only, "FFFTTT")
         eq_bool(call.market_fill_at_open, "TTTFFF")
         eq_bool(call.exit_market_fill_at_open, "FFFTTT")
@@ -616,14 +602,14 @@ class TestSegments:
             df,
             signal=[1, 1, 1, 1, 1, 1],
             data_range=rows(0, 1),
-            open_kwargs={"long_only": True},
+            open_kwargs={"first_only": True},
             close_kwargs={"take_profit": 0.1},
         )
         configure(
             df,
             signal=[1, 1, 1, 1, 1, 1],
             data_range=rows(4, 5),
-            open_kwargs={"short_only": True},
+            open_kwargs={"first_only": False},
         )
         Mixin.backtest(df)
         (call,) = kernel_inputs()
@@ -631,8 +617,7 @@ class TestSegments:
         eq(call.signal, [1, 1, NAN, NAN, 1, 1])
         eq(call.order_price, [100, 101, NAN, NAN, 104, 105])
         eq(call.order_quantity, [1, 1, NAN, NAN, 1, 1])
-        eq_bool(call.long_only, "TTTTFF")
-        eq_bool(call.short_only, "FFFFTT")
+        eq_bool(call.first_only, "TTTTFF")
         eq(call.take_profit, [0.1, 0.1, 0.1, 0.1, NAN, NAN])
 
     def test_registration_order_does_not_matter(
@@ -820,3 +805,137 @@ class TestRegistryIsConsumed:
         result = Mixin.backtest(df)
         assert np.isnan(col(result, "signal")).all()
         assert np.nansum(np.abs(col(result, "trade_size"))) == 0
+
+
+class TestCreateSignal:
+    def test_direct_signal_accepts_all_five_codes_and_float32_tolerance(self):
+        df = make_df()
+        # float32 0.1 is 0.10000000149... — snapped to exact float64 0.1 / -0.1
+        sig = pl.Series("signal", [1.0, -0.1, 0.0, -1.0, 0.1, None], dtype=pl.Float32)
+        Mixin.create_signal(df, signal=sig)
+        Mixin.open_position(df)
+        Mixin.close_position(df)
+        result = Mixin.backtest(df)
+        actual = col(result, "signal")
+        eq(actual, [1.0, -0.1, 0.0, -1.0, 0.1, NAN])
+        assert actual[1] == -0.1
+        assert actual[4] == 0.1
+
+    def test_direct_signal_accepts_int_series_with_zero(self):
+        df = make_df()
+        sig = pl.Series("signal", [1, 0, -1, 0, None, None], dtype=pl.Int64)
+        Mixin.create_signal(df, signal=sig)
+        Mixin.open_position(df)
+        Mixin.close_position(df)
+        result = Mixin.backtest(df)
+        eq(col(result, "signal"), [1.0, 0.0, -1.0, 0.0, NAN, NAN])
+
+    @pytest.mark.parametrize("bad_val", [0.5, -0.5, 2.0, 0.11, float("inf")])
+    def test_direct_signal_rejects_invalid_values(self, bad_val: float):
+        df = make_df()
+        sig = pl.Series("signal", [1.0, bad_val, None, None, None, None])
+        with pytest.raises(ValueError, match="must only contain"):
+            Mixin.create_signal(df, signal=sig)
+
+    def test_all_conditions_none_raises(self):
+        df = make_df()
+        with pytest.raises(ValueError, match="At least one condition"):
+            Mixin.create_signal(df)
+
+    def test_condition_contradictions_raise(self):
+        df = make_df()
+        t = pl.Series([True, False, False, False, False, False])
+        f = pl.Series([False] * N)
+        cases = [
+            {"buy_condition": t, "sell_condition": t},
+            {"buy_condition": t, "close_condition": t},
+            {"sell_condition": t, "close_condition": t},
+            {"buy_condition": t, "close_long_condition": t},
+            {"sell_condition": t, "close_short_condition": t},
+        ]
+        for kwargs in cases:
+            with pytest.raises(ValueError, match="Overlapping"):
+                Mixin.create_signal(df, **kwargs)
+        # sanity: non-overlapping passes
+        Mixin.create_signal(df, buy_condition=t, sell_condition=f)
+
+    def test_valid_condition_overlaps_collapse_deterministically(self):
+        df = make_df()
+        # bar 0: buy & close_short → +1.0
+        # bar 1: sell & close_long → -1.0
+        # bar 2: close_long & close_short → 0.0
+        # bar 3: close_short only → +0.1
+        # bar 4: close_long only → -0.1
+        # bar 5: all False / null → NaN
+        Mixin.create_signal(
+            df,
+            buy_condition=pl.Series([True, False, False, False, False, None]),
+            sell_condition=pl.Series([False, True, False, False, False, False]),
+            close_long_condition=pl.Series([False, True, True, False, True, None]),
+            close_short_condition=pl.Series([True, False, True, True, False, False]),
+        )
+        Mixin.open_position(df)
+        Mixin.close_position(df)
+        result = Mixin.backtest(df)
+        eq(col(result, "signal"), [1.0, -1.0, 0.0, 0.1, -0.1, NAN])
+
+    def test_create_signal_first_only_is_value_based(self):
+        df = make_df()
+        # Consecutive duplicates collapse, while [1, -0.1, -1] keeps -1.
+        sig = pl.Series([1.0, 1.0, -0.1, -0.1, -1.0, -1.0])
+        Mixin.create_signal(df, signal=sig, first_only=True)
+        Mixin.open_position(df)
+        Mixin.close_position(df)
+        result = Mixin.backtest(df)
+        eq(col(result, "signal"), [1.0, NAN, -0.1, NAN, -1.0, NAN])
+
+    def test_close_only_segment_flattens_carried_position(self):
+        df = make_df()
+        Mixin.create_signal(
+            df,
+            buy_condition=pl.Series([True, False, False, False, False, False]),
+            data_range=rows(0, 2),
+        )
+        Mixin.open_position(df)
+        Mixin.close_position(df)
+        Mixin.create_signal(
+            df,
+            close_condition=pl.Series([False, False, False, True, False, False]),
+            data_range=rows(3, 5),
+        )
+        Mixin.open_position(df)
+        Mixin.close_position(df)
+        result = Mixin.backtest(df)
+        eq(col(result, "signal"), [1.0, NAN, NAN, 0.0, NAN, NAN])
+        eq(col(result, "position"), [0, 1, 1, 1, 0, 0])
+
+    @pytest.mark.parametrize(
+        "bad_cond",
+        [
+            pl.Series([0.0, 1.5, 0.0, 0.0, 0.0, 0.0]),
+            pl.Series([0, 1, 0, 0, 0, 0]),
+            pl.Series(["a", "", "", "", "", ""]),
+        ],
+    )
+    def test_non_boolean_condition_raises(self, bad_cond: pl.Series):
+        df = make_df()
+        with pytest.raises(ValueError, match="must be a boolean series"):
+            Mixin.create_signal(df, buy_condition=bad_cond)
+
+    def test_remark_sc_tracks_signal_sign(self):
+        from pfund.backtest._mixins.strategy_mixin import BacktestStrategyMixin
+
+        df = make_df()
+        # +1 -> +0.1 -> +1 (same sign +1: only bar 0 has sc)
+        # -> 0.0 (sign 0: bar 3 has sc)
+        # -> -0.1 (sign -1: bar 4 has sc)
+        # -> -1.0 (same sign -1: bar 5 has no sc)
+        sig = pl.Series([1.0, 0.1, 1.0, 0.0, -0.1, -1.0])
+        Mixin.create_signal(df, signal=sig)
+        Mixin.open_position(df)
+        Mixin.close_position(df)
+        result = Mixin.backtest(df).with_columns(
+            BacktestStrategyMixin._build_remark_col_for_product_kernel().alias("remark")
+        )
+        has_sc = ["sc" in r.split(",") for r in result["remark"].to_list()]
+        assert has_sc == [True, False, False, True, True, False]

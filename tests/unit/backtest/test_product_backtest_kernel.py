@@ -45,8 +45,6 @@ def run(
     order_price: Any = None,  # None = each bar's close (the mixin's default)
     order_quantity: Any = 1.0,
     first_only: Any = False,
-    long_only: Any = False,
-    short_only: Any = False,
     take_profit: Any = NAN,
     stop_loss: Any = NAN,
     time_window: Any = -1,
@@ -68,8 +66,6 @@ def run(
         close.copy() if order_price is None else _arr(order_price, n, np.float64),
         _arr(order_quantity, n, np.float64),
         _arr(first_only, n, np.bool_),
-        _arr(long_only, n, np.bool_),
-        _arr(short_only, n, np.bool_),
         _arr(take_profit, n, np.float64),
         _arr(stop_loss, n, np.float64),
         _arr(time_window, n, np.int64),
@@ -344,54 +340,172 @@ class TestFirstOnly:
         eq(r.position, [0, 1, 2, 2])
 
 
-class TestLongShortOnly:
-    def test_long_only_sell_signal_closes_the_long(self):
+class TestCloseOnlySignals:
+    def test_close_long_closes_long_and_never_opens_short(self):
         r = run(
             flat(100, 100, 100, 100),
-            [1.0, -1.0, -1.0, NAN],
-            long_only=True,
+            [1.0, -0.1, -0.1, NAN],
             order_quantity=3.0,
         )
         eq(r.order_size, [3, -3, NAN, NAN])
         eq(r.position, [0, 3, 0, 0])
 
-    def test_long_only_never_opens_a_short(self):
-        r = run(flat(100, 100, 100), [-1.0, -1.0, NAN], long_only=True)
-        eq(r.order_size, [NAN, NAN, NAN])
-        eq(r.position, [0, 0, 0])
+    def test_close_long_is_noop_when_flat_or_short(self):
+        r_flat = run(flat(100, 100, 100), [-0.1, -0.1, NAN])
+        eq(r_flat.order_size, [NAN, NAN, NAN])
+        eq(r_flat.position, [0, 0, 0])
 
-    def test_long_only_close_ignores_nan_quantity(self):
-        r = run(
-            flat(100, 100, 100),
-            [1.0, -1.0, NAN],
-            long_only=True,
-            order_quantity=[1.0, NAN, NAN],
-        )
-        eq(r.position, [0, 1, 0])
+        r_short = run(flat(100, 100, 100), [-1.0, -0.1, NAN], order_quantity=2.0)
+        eq(r_short.order_size, [-2, NAN, NAN])
+        eq(r_short.position, [0, -2, -2])
 
-    def test_long_only_close_with_nan_price_holds(self):
-        r = run(
-            flat(100, 100, 100),
-            [1.0, -1.0, NAN],
-            long_only=True,
-            order_price=[100.0, NAN, NAN],
-        )
-        eq(r.order_size, [1, NAN, NAN])
-        eq(r.position, [0, 1, 1])
-
-    def test_short_only_buy_signal_closes_the_short(self):
+    def test_close_short_closes_short_and_never_opens_long(self):
         r = run(
             flat(100, 100, 100, 100),
-            [-1.0, 1.0, 1.0, NAN],
-            short_only=True,
+            [-1.0, 0.1, 0.1, NAN],
             order_quantity=2.0,
         )
         eq(r.order_size, [-2, 2, NAN, NAN])
         eq(r.position, [0, -2, 0, 0])
 
-    def test_short_only_never_opens_a_long(self):
-        r = run(flat(100, 100, 100), [1.0, 1.0, NAN], short_only=True)
-        eq(r.position, [0, 0, 0])
+    def test_close_short_is_noop_when_flat_or_long(self):
+        r_flat = run(flat(100, 100, 100), [0.1, 0.1, NAN])
+        eq(r_flat.order_size, [NAN, NAN, NAN])
+        eq(r_flat.position, [0, 0, 0])
+
+        r_long = run(flat(100, 100, 100), [1.0, 0.1, NAN], order_quantity=2.0)
+        eq(r_long.order_size, [2, NAN, NAN])
+        eq(r_long.position, [0, 2, 2])
+
+    def test_close_any_flattens_both_long_and_short(self):
+        r = run(
+            flat(100, 100, 100, 100, 100, 100),
+            [1.0, 0.0, 0.0, -1.0, 0.0, NAN],
+            order_quantity=2.0,
+        )
+        eq(r.order_size, [2, -2, NAN, -2, 2, NAN])
+        eq(r.position, [0, 2, 0, 0, -2, 0])
+
+    def test_close_only_ignores_nan_quantity(self):
+        r = run(
+            flat(100, 100, 100),
+            [1.0, -0.1, NAN],
+            order_quantity=[1.0, NAN, NAN],
+        )
+        eq(r.position, [0, 1, 0])
+
+    def test_close_only_with_nan_price_holds(self):
+        r = run(
+            flat(100, 100, 100),
+            [1.0, -0.1, NAN],
+            order_price=[100.0, NAN, NAN],
+        )
+        eq(r.order_size, [1, NAN, NAN])
+        eq(r.position, [0, 1, 1])
+
+    def test_close_only_as_limit_order_uses_correct_order_side(self):
+        # Short -1 @ 100, buy-to-close (0.1) limit @ 95: bar 2 low=94 fills at 95.
+        bars_short: list[Bar] = [
+            (100, 100, 100, 100),
+            (100, 100, 100, 100),
+            (99, 101, 94, 98),
+        ]
+        r_short = run(bars_short, [-1.0, 0.1, NAN], order_price=[100.0, 95.0, NAN])
+        eq(r_short.trade_price, [NAN, 100, 95])
+        eq(r_short.trade_size, [NAN, -1, 1])
+        eq(r_short.position, [0, -1, 0])
+
+        # Long +1 @ 100, sell-to-close (0.0) limit @ 105: bar 2 high=106 fills at 105.
+        bars_long: list[Bar] = [
+            (100, 100, 100, 100),
+            (100, 100, 100, 100),
+            (101, 106, 99, 102),
+        ]
+        r_long = run(bars_long, [1.0, 0.0, NAN], order_price=[100.0, 105.0, NAN])
+        eq(r_long.trade_price, [NAN, 100, 105])
+        eq(r_long.trade_size, [NAN, 1, -1])
+        eq(r_long.position, [0, 1, 0])
+
+    def test_first_only_same_sign_inapplicable_exit_does_not_scale_in(self):
+        # Mean-reversion short: -1 opens short, -0.1 (close_long, same sign) is
+        # ignored and does NOT break the -1 streak, so the next -1 is blocked.
+        r = run(
+            flat(100, 100, 100, 100),
+            [-1.0, -0.1, -1.0, NAN],
+            first_only=True,
+        )
+        eq(r.order_size, [-1, NAN, NAN, NAN])
+        eq(r.position, [0, -1, -1, -1])
+
+        # Symmetric long case: +1, +0.1 (close_short), +1 stays +1.
+        r_long = run(
+            flat(100, 100, 100, 100),
+            [1.0, 0.1, 1.0, NAN],
+            first_only=True,
+        )
+        eq(r_long.order_size, [1, NAN, NAN, NAN])
+        eq(r_long.position, [0, 1, 1, 1])
+
+    def test_first_only_close_long_then_short_opens_short(self):
+        # +1 opens long; -0.1 closes it (close-only fill does not set
+        # has_traded_in_streak), so -1 on the next bar opens the short.
+        r = run(
+            flat(100, 100, 100, 100),
+            [1.0, -0.1, -1.0, NAN],
+            first_only=True,
+        )
+        eq(r.order_size, [1, -1, -1, NAN])
+        eq(r.position, [0, 1, 0, -1])
+
+    def test_first_only_close_any_breaks_streak_and_allows_reentry(self):
+        r = run(
+            flat(100, 100, 100, 100),
+            [1.0, 0.0, 1.0, NAN],
+            first_only=True,
+        )
+        eq(r.order_size, [1, -1, 1, NAN])
+        eq(r.position, [0, 1, 0, 1])
+
+    def test_first_only_post_sl_lockout_and_directional_exit_reset(self):
+        # Long @ 100, SL @ 90 hits on bar 2. Bar 2's +1 is blocked (same streak);
+        # bar 3's -0.1 flips sign (+1 → -1), resetting the streak; bar 4's +1 re-enters.
+        bars: list[Bar] = [
+            (100, 100, 100, 100),
+            (100, 100, 100, 100),
+            (100, 100, 89, 95),
+            (95, 95, 95, 95),
+            (95, 95, 95, 95),
+            (95, 95, 95, 95),
+        ]
+        r = run(
+            bars,
+            [1.0, NAN, 1.0, -0.1, 1.0, NAN],
+            first_only=True,
+            stop_loss=0.1,
+        )
+        eq(r.order_size, [1, NAN, NAN, NAN, 1, NAN])
+        eq(r.position, [0, 1, 0, 0, 0, 1])
+
+        # Short @ 100, SL @ 110 hits on bar 2. Bar 2's -0.1 (same sign) does NOT
+        # unlock the -1 streak, so bar 3's -1 stays blocked; bar 4's +0.1 unlocks
+        # it so bar 5's -1 places a new short order.
+        bars_short: list[Bar] = [
+            (100, 100, 100, 100),
+            (100, 100, 100, 100),
+            (100, 111, 100, 105),
+            (105, 105, 105, 105),
+            (105, 105, 105, 105),
+            (105, 105, 105, 105),
+            (105, 105, 105, 105),
+        ]
+        r_short = run(
+            bars_short,
+            [-1.0, NAN, -0.1, -1.0, 0.1, -1.0, NAN],
+            first_only=True,
+            stop_loss=0.1,
+        )
+        eq(r_short.order_size, [-1, NAN, NAN, NAN, NAN, -1, NAN])
+        eq(r_short.position, [0, -1, 0, 0, 0, 0, -1])
 
 
 # long 1 @ 100, filled at bar 1 (bar 0 places the order at its close)
@@ -832,18 +946,24 @@ def _random_case(seed: int, n: int = 150) -> tuple[dict[str, Any], Result]:
     if rng.random() < 0.5:
         start = int(rng.integers(1, n - 10))
         in_universe[start : start + int(rng.integers(1, 10))] = False
+    if direction == "long":
+        raw_sig = rng.choice([1.0, -0.1, 0.0, NAN], size=n, p=[0.2, 0.15, 0.05, 0.6])
+    elif direction == "short":
+        raw_sig = rng.choice([-1.0, 0.1, 0.0, NAN], size=n, p=[0.2, 0.15, 0.05, 0.6])
+    else:
+        raw_sig = rng.choice(
+            [1.0, -1.0, 0.0, 0.1, -0.1, NAN],
+            size=n,
+            p=[0.15, 0.15, 0.05, 0.05, 0.05, 0.55],
+        )
     kwargs: dict[str, Any] = {
-        "signal": np.where(
-            in_universe, rng.choice([1.0, -1.0, NAN], size=n, p=[0.2, 0.2, 0.6]), NAN
-        ),
+        "signal": np.where(in_universe, raw_sig, NAN),
         "in_universe": in_universe,
         # a mix of market orders (at close) and limits around the close
         "order_price": close
         * np.where(rng.random(n) < 0.5, 1.0, 1.0 + rng.normal(0.0, 0.02, n)),
         "order_quantity": rng.integers(1, 4, n).astype(np.float64),
         "first_only": bool(rng.random() < 0.5),
-        "long_only": direction == "long",
-        "short_only": direction == "short",
         "take_profit": maybe(float(rng.uniform(0.01, 0.1))),
         "stop_loss": maybe(float(rng.uniform(0.01, 0.1))),
         "trailing_stop": maybe(float(rng.uniform(0.01, 0.1))),
@@ -851,7 +971,7 @@ def _random_case(seed: int, n: int = 150) -> tuple[dict[str, Any], Result]:
         "market_fill_at_open": bool(rng.random() < 0.5),
         "exit_market_fill_at_open": bool(rng.random() < 0.5),
     }
-    return {"bars": bars, **kwargs}, run(bars, **kwargs)
+    return {"bars": bars, "direction": direction, **kwargs}, run(bars, **kwargs)
 
 
 @pytest.mark.parametrize("seed", range(200))
@@ -902,9 +1022,9 @@ class TestInvariants:
 
     def test_direction_constraints_hold(self, seed: int):
         case, r = _random_case(seed)
-        if case["long_only"]:
+        if case["direction"] == "long":
             assert np.all(r.position >= 0.0)
-        if case["short_only"]:
+        if case["direction"] == "short":
             assert np.all(r.position <= 0.0)
 
     def test_a_recorded_stop_closes_the_whole_position_next_bar(self, seed: int):

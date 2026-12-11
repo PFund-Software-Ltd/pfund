@@ -426,7 +426,7 @@ class BacktestStrategyMixin(BacktestMixin):
         Portfolio backtesting has no such events, its remark is always "".
 
         Remark abbreviations, and the row each one is on:
-            sc  = signal_change — the signal starts a new streak (first signal or buy <-> sell), signal row
+            sc  = signal_change — the signal starts a new streak (first signal or the signal's sign changes (+, -, 0)), signal row
             pc  = position_change — the position opens, closes or flips, fill row
             sl  = stop_loss — a stop below avg_price (long) / above it (short) fires next bar,
                   order row (same row as stop_price)
@@ -487,7 +487,7 @@ class BacktestStrategyMixin(BacktestMixin):
         def output(col: str) -> pl.Expr:
             return pl.col(col).fill_nan(None)
 
-        signal_ffill = output("signal").forward_fill()
+        signal_sign = output("signal").forward_fill().sign()
         position_sign = output("position").sign()
         has_stop = output("stop_price").is_not_null()
         # > 0: the stop is on the losing side of avg_price
@@ -498,8 +498,8 @@ class BacktestStrategyMixin(BacktestMixin):
             & output("stop_price").shift(1).is_null()
         )
         events: dict[str, pl.Expr] = {
-            "sc": signal_ffill.is_not_null()
-            & (signal_ffill != signal_ffill.shift(1)).fill_null(True),
+            "sc": signal_sign.is_not_null()
+            & (signal_sign != signal_sign.shift(1)).fill_null(True),
             "pc": position_sign.is_not_null()
             & (position_sign != position_sign.shift(1).fill_null(0)),
             "sl": has_stop & (stop_vs_avg > 0),
