@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
-    from pfund.backtest._mixins.model_mixin import TrainedOn
+    from pfund.backtest.cv.dataset_splits import TrainedOn
 
 import hashlib
 import json
@@ -18,7 +18,7 @@ import pytest
 import torch
 from sklearn.linear_model import LinearRegression
 
-from pfund.components.models.model_base import BaseModel, LoadedModelMetadata
+from pfund.components.models.model_base import BaseModel
 from pfund.components.models.sklearn_model import SKLearnModel
 from pfund.signals import Signals
 
@@ -105,12 +105,12 @@ class TestGetattr:
 
 class TestModelSetter:
     def test_swapping_the_model_clears_what_load_recorded(self, model: DummyModel):
-        model._model_metadata = LoadedModelMetadata(sha256="abc", trained_on=())
+        model._last_weights_sha256 = "abc"
         model._trained_on = TRAINED_ON
         new_net = Net([5.0])
         model.model = new_net
         assert model.model is new_net
-        assert model._model_metadata is None
+        assert model._last_weights_sha256 is None
         assert model.trained_on == []
 
 
@@ -216,10 +216,7 @@ class TestLoad:
     ):
         model.load()
         assert model.model.weights == [7.0, 8.0]
-        assert model._model_metadata == LoadedModelMetadata(
-            sha256=hashlib.sha256(model._encode()).hexdigest(),
-            trained_on=tuple(TRAINED_ON),
-        )
+        assert model._last_weights_sha256 == hashlib.sha256(model._encode()).hexdigest()
         assert model.trained_on == TRAINED_ON
 
     def test_artifact_path_is_passed_to_the_feed(
@@ -241,8 +238,7 @@ class TestLoad:
         mocker.patch.object(model, "_get_stale_reason", return_value=None)
         model.load()
         assert model.model.weights == [3.0]
-        assert model._model_metadata is not None
-        assert model._model_metadata.trained_on == ()
+        assert model._last_weights_sha256 is not None
         assert model.trained_on == []
 
     def test_stale_model_is_warned_but_loaded(

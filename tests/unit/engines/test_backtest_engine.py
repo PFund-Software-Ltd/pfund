@@ -28,7 +28,8 @@ from sklearn.linear_model import LinearRegression
 import pfund as pf
 from pfund.backtest._mixins.backtest_mixin import BacktestMixin
 from pfund.backtest._mixins.feature_mixin import BacktestFeatureMixin
-from pfund.backtest._mixins.model_mixin import BacktestModelMixin, TrainedOn
+from pfund.backtest._mixins.model_mixin import BacktestModelMixin
+from pfund.backtest.cv.dataset_splits import TrainedOn
 from pfund.backtest._mixins.strategy_mixin import (
     BacktestStrategyMixin,
     _split_df_into_time_chunks,
@@ -1146,7 +1147,7 @@ class TestTrainedOn:
         self, split_engine: BacktestEngine, split_model: Any
     ):
         with split_engine.use_split("train"):
-            [trained_on] = split_model._get_trained_on()
+            [trained_on] = split_model._resolve_trained_on_for_save()
 
         assert trained_on.part == "train"
         assert trained_on.fold == 0
@@ -1154,13 +1155,13 @@ class TestTrainedOn:
 
     def test_trainval_is_allowed(self, split_engine: BacktestEngine, split_model: Any):
         with split_engine.use_split("trainval"):
-            [trained_on] = split_model._get_trained_on()
+            [trained_on] = split_model._resolve_trained_on_for_save()
 
         assert trained_on.intervals == ((SPLIT_DATES[0], SPLIT_DATES[9]),)
 
     def test_no_split_in_use_is_rejected(self, split_model: Any):
         with pytest.raises(RuntimeError, match="No dataset split is active"):
-            split_model._get_trained_on()
+            split_model._resolve_trained_on_for_save()
 
     @pytest.mark.parametrize("part", ["val", "test"])
     def test_val_and_test_are_rejected(
@@ -1170,7 +1171,7 @@ class TestTrainedOn:
             split_engine.use_split(part),
             pytest.raises(ValueError, match=f"trained on the {part} set"),
         ):
-            split_model._get_trained_on()
+            split_model._resolve_trained_on_for_save()
 
     def test_without_dataset_splits_train_is_in_use(self):
         engine = BacktestEngine(
@@ -1180,7 +1181,7 @@ class TestTrainedOn:
 
         assert engine.context._active_split == ("train", 0)
         assert _x_values(model) == list(range(10))
-        assert model._get_trained_on()[-1].part == "train"
+        assert model._resolve_trained_on_for_save()[-1].part == "train"
 
     def test_all_train_split_is_explicit(self, mocker: MockerFixture):
         engine = BacktestEngine(
@@ -1192,7 +1193,7 @@ class TestTrainedOn:
         warning = mocker.patch.object(model.logger, "warning")
 
         with engine.use_split("train"):
-            [trained_on] = model._get_trained_on()
+            [trained_on] = model._resolve_trained_on_for_save()
 
         assert trained_on.part == "train"
         assert trained_on.intervals == (
@@ -1208,7 +1209,7 @@ class TestTrainedOn:
         )
         model = _seed_model(engine)
 
-        [trained_on] = model._get_trained_on()
+        [trained_on] = model._resolve_trained_on_for_save()
 
         assert trained_on.part == "train"
         assert trained_on.intervals == (
@@ -1346,6 +1347,60 @@ class TestTrainedOnProperty:
         assert [entry.intervals for entry in split_model.trained_on] == [
             ((JAN[0], JAN[7]),)
         ]
+
+    def test_sequential_in_memory_saves_preserve_history(
+        self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
+    ):
+        from pfund.errors import InSampleWarning
+
+        encode = mocker.patch.object(
+            split_model, "_encode", side_effect=[b"v1", b"v2"]
+        )
+        mocker.patch.object(split_model._feed, "save_artifact")
+
+        with split_engine.use_split("train"):
+            split_model.save()
+        with pytest.warns(InSampleWarning):
+            with split_engine.use_split("trainval"):
+                split_model.save()
+
+        assert [entry.part for entry in split_model.trained_on] == ["train", "trainval"]
+        assert encode.call_count == 2
+
+    def test_unchanged_weights_keeps_trained_on_and_still_rejects_test(
+        self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
+    ):
+        from pfund.errors import InSampleWarning
+
+        mocker.patch.object(split_model, "_encode", return_value=b"same")
+        mocker.patch.object(split_model._feed, "save_artifact")
+
+        with split_engine.use_split("train"):
+            split_model.save()
+        # weights unchanged under trainval: keeps original trained_on
+        with pytest.warns(InSampleWarning):
+            with split_engine.use_split("trainval"):
+                split_model.save()
+        assert [entry.part for entry in split_model.trained_on] == ["train"]
+        # weights unchanged under test: still rejected
+        with (
+            split_engine.use_split("test"),
+            pytest.raises(ValueError, match="trained on the test set"),
+        ):
+            split_model.save()
+
+    def test_failed_save_restores_trained_on(
+        self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
+    ):
+        mocker.patch.object(split_model, "_encode", return_value=b"v1")
+        mocker.patch.object(
+            split_model._feed, "save_artifact", side_effect=OSError("disk full")
+        )
+
+        with split_engine.use_split("train"), pytest.raises(OSError, match="disk full"):
+            split_model.save()
+
+        assert split_model.trained_on == []
 
 
 class TestWarnIfInSample:

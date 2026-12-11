@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 if TYPE_CHECKING:
     from narwhals.typing import IntoDataFrame
     from numpy.typing import NDArray
 
     from pfund.backtest.cv.cross_validation import CrossValidator
-    from pfund.backtest.cv.recipe import SplitRecipe
 
     type SplitPart = Literal["train", "val", "trainval", "test"]
 
@@ -18,8 +17,10 @@ import narwhals as nw
 import numpy as np
 from pfund_blocks.resolution import Resolution
 from pfund_kit.style import TextStyle, cprint
+from pydantic import BaseModel as PydanticModel, ConfigDict, model_validator
 
 from pfund.backtest.cv.holdout import Holdout, _round_half_up
+from pfund.backtest.cv.recipe import SplitRecipe
 
 type FoldNum = int
 
@@ -60,6 +61,8 @@ class DatasetSplits:
             data_end: last date of the engine's data range, inclusive.
         """
         self.recipe = recipe
+        self.data_start = data_start
+        self.data_end = data_end
         self.split_resolution = Resolution(recipe.split_resolution)
         self.grid: NDArray[np.datetime64] = _make_grid(
             data_start, data_end, self.split_resolution
@@ -189,6 +192,88 @@ class DatasetSplits:
         in_part = np.zeros(len(self.grid), dtype=bool)
         in_part[positions] = True
         return np.flatnonzero(in_part[row_bars]).astype(np.int64)
+
+
+class TrainedOn(PydanticModel):
+    """The rows a model was trained on, stamped on its model and checkpoint artifacts, enough to rebuild them.
+
+    The engine's data range alone doesn't say it: a model trained on the train set of
+    T1-T100 only saw e.g. T1-T70, see BacktestModelMixin._resolve_trained_on_for_save().
+    The data range and the split recipe rebuild the split, see build_dataset_splits(),
+    part and fold pick the rows in it, intervals is a snapshot of those rows.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    # the engine's data range the split was cut over, data_end inclusive
+    data_start: datetime.date
+    data_end: datetime.date
+    # how the data range was split
+    split_recipe: SplitRecipe
+    # the split part in use, set by engine.use_split() or the default 100% train
+    part: Literal["train", "trainval"]
+    # the fold of a train set, 0 under holdout (its only fold), None for trainval, see DatasetSplits.normalize_split()
+    fold: FoldNum | None = None
+    # [start, end) of each contiguous run of the rows, a cross-validation fold may have gaps.
+    # derivable from the fields above, stored as what the split code produced when the model was trained
+    intervals: tuple[tuple[datetime.datetime, datetime.datetime], ...]
+
+    @model_validator(mode="after")
+    def _validate(self) -> Self:
+        if self.data_start > self.data_end:
+            raise ValueError(
+                f"data_start ({self.data_start}) must be <= data_end ({self.data_end})"
+            )
+        if self.part == "trainval" and self.fold is not None:
+            raise ValueError(f"'trainval' takes no fold, got fold={self.fold}")
+        if self.part == "train" and (self.fold is None or self.fold < 0):
+            raise ValueError(
+                f"'train' requires a non-negative fold, got fold={self.fold}"
+            )
+        for start, end in self.intervals:
+            if start >= end:
+                raise ValueError(
+                    f"interval start ({start}) must be < end ({end})"
+                )
+        return self
+
+    @classmethod
+    def from_dataset_splits(
+        cls,
+        dataset_splits: DatasetSplits,
+        part: Literal["train", "trainval"],
+        fold: FoldNum | None = None,
+    ) -> Self:
+        """Builds the TrainedOn entry for `part` (and `fold`) of `dataset_splits`."""
+        _, fold = dataset_splits.normalize_split(part, fold)
+        return cls(
+            data_start=dataset_splits.data_start,
+            data_end=dataset_splits.data_end,
+            split_recipe=dataset_splits.recipe,
+            part=part,
+            fold=fold,
+            intervals=tuple(dataset_splits.intervals(part, fold)),
+        )
+
+    def build_dataset_splits(self) -> DatasetSplits:
+        """Rebuilds the split the model was trained under, e.g. to find the val set of its fold."""
+        return DatasetSplits(
+            self.split_recipe, data_start=self.data_start, data_end=self.data_end
+        )
+
+    def __str__(self) -> str:
+        # e.g. "train set (fold 2) [2026-07-01 00:00:00, 2026-07-05 00:00:00) of data range [2026-07-01 00:00:00, 2026-07-08 00:00:00), split on a 1d grid"
+        show_fold = self.fold is not None and not self.split_recipe.is_holdout
+        fold = f" (fold {self.fold})" if show_fold else ""
+        intervals = ", ".join(f"[{start}, {end})" for start, end in self.intervals)
+        data_start = datetime.datetime.combine(self.data_start, datetime.time())
+        data_end = datetime.datetime.combine(
+            self.data_end, datetime.time()
+        ) + datetime.timedelta(days=1)
+        return (
+            f"{self.part} set{fold} {intervals} "
+            + f"of data range [{data_start}, {data_end}), split on a {self.split_recipe.split_resolution} grid"
+        )
 
 
 def _make_grid(

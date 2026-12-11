@@ -31,6 +31,7 @@ from pfund.backtest.cv.cross_validation import CrossValidator, WalkForward
 from pfund.backtest.cv.dataset_splits import (
     DatasetSplits,
     Fold,
+    TrainedOn,
 )
 from pfund.backtest.cv.holdout import Holdout
 from pfund.backtest.cv.recipe import SplitRecipe
@@ -41,5 +42,6 @@ __all__ = [
     "Fold",
     "Holdout",
     "SplitRecipe",
+    "TrainedOn",
     "WalkForward",
 ]

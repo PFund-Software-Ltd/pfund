@@ -33,7 +33,7 @@ from pydantic import Field
 
 from pfund._pfeed_source.base.data_handler import PFundBaseDataHandler
 from pfund._pfeed_source.data_category import PFundDataCategory
-from pfund.backtest._mixins.model_mixin import TrainedOn
+from pfund.backtest.cv.dataset_splits import TrainedOn
 from pfund.enums import ArtifactType
 
 

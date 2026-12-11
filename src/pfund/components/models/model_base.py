@@ -16,8 +16,7 @@ if TYPE_CHECKING:
     from torch import Tensor
 
     from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
-    from pfund.backtest._mixins.model_mixin import TrainedOn
-    from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart
+    from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart, TrainedOn
     from pfund.engines.contexts.base_engine_context import BaseEngineContext
     from pfund.enums import RunMode
     from pfund.typing import ComponentName
@@ -29,7 +28,6 @@ if TYPE_CHECKING:
 import hashlib
 import sys
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 
 import numpy as np
 
@@ -65,16 +63,6 @@ def _get_caller_source_file_path() -> str | None:
     return None
 
 
-@dataclass(frozen=True)
-class LoadedModelMetadata:
-    """Metadata of the model or checkpoint load() / load_checkpoint() read, what save() continues from, see BacktestModelMixin.save()."""
-
-    # sha256 of the loaded model as model._encode() re-encodes it, so save() can tell whether it was trained since
-    sha256: str
-    # what the loaded model was trained on, oldest first, the history a save() continues
-    trained_on: tuple[TrainedOn, ...]
-
-
 class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     ComponentMixin, ABC, metaclass=MetaModel
 ):
@@ -99,8 +87,8 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         self.__mixin_post_init__(ComponentType.model, model, *args, **kwargs)
         # what the saved model was trained on, oldest first, set by load() and save(), see trained_on
         self._trained_on: list[TrainedOn] = []
-        # metadata of the model or checkpoint load() / load_checkpoint() read, None if nothing was loaded
-        self._model_metadata: LoadedModelMetadata | None = None
+        # sha256 of the model's weights at the last load/save, None if never loaded or saved
+        self._last_weights_sha256: str | None = None
         # whether _materialize() auto-loads the model (True), skips loading (False), or loads an artifact_path
         self._load_path: bool | str | Path = True
         self.model = model
@@ -126,7 +114,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         Those loads set their metadata after putting the model in, so it isn't cleared by them.
         """
         self._model: UnderlyingModelT = model
-        self._model_metadata = None
+        self._last_weights_sha256 = None
         self._trained_on = []
 
     def _assert_no_model_method_collisions(self) -> None:
@@ -280,6 +268,12 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     @abstractmethod
     def _encode(self) -> bytes: ...
 
+    def _weights_sha256(self, artifact: bytes | None = None) -> str:
+        """Hashes the model's current weights (its _encode()), e.g. to tell whether it was trained since the last load or save."""
+        return hashlib.sha256(
+            self._encode() if artifact is None else artifact
+        ).hexdigest()
+
     @abstractmethod
     def _decode(self, data: bytes) -> Any:
         """The model's state from the bytes _encode() produced, e.g. a state_dict, without loading it."""
@@ -326,12 +320,9 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 + "retrain and save() it if the change affects the model"
             )
         self._restore_state(self._decode(data))
-        self._model_metadata = LoadedModelMetadata(
-            # re-encoded, not the file's bytes: e.g. joblib doesn't reproduce an sklearn model's bytes after a load
-            sha256=hashlib.sha256(self._encode()).hexdigest(),
-            trained_on=tuple(metadata.trained_on) if metadata else (),
-        )
-        self._trained_on = list(self._model_metadata.trained_on)
+        # re-encoded, not the file's bytes: e.g. joblib doesn't reproduce an sklearn model's bytes after a load
+        self._last_weights_sha256 = self._weights_sha256()
+        self._trained_on = list(metadata.trained_on) if metadata else []
 
     @property
     def trained_on(self) -> list[TrainedOn]:
@@ -339,7 +330,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
 
         More than one entry if a loaded model was trained again (incremental training), see BacktestModelMixin.save().
         Read from the model artifact's stamp by load(), set before each save in backtesting,
-        see BacktestModelMixin._get_trained_on(), and stamped on the model and checkpoint artifacts.
+        see BacktestModelMixin._resolve_trained_on_for_save(), and stamped on the model and checkpoint artifacts.
         Empty if the model hasn't been loaded or saved.
         """
         return self._trained_on
