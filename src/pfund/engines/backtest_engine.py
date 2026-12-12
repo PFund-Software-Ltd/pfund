@@ -177,16 +177,15 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         )
 
     def _get_run_identity(self) -> str:
-        """What makes two executions the same run: the data range, every component's code and setup, and simulated accounts.
+        """What makes two executions the same run: the data range and every component's code and setup (simulated accounts included, see BaseStrategy._component_fields()).
 
-        Like mtflow, the folder is named by the run name (default_run or e.g. run_001), and the run's identity,
+        Like mtflow, the folder is named by the run name (e.g. run_001), and the run's identity,
         like mtflow's run_id, is kept separately (in identity.json, since backtesting has no pfund.db).
+        Only an mtflow run has one, default_run holds artifacts of any identity, see _prepare_run().
         """
         import hashlib
 
         from pfund_kit.utils.json import stable_dumps
-
-        from pfund.simulated.simulated_account import SimulatedAccount
 
         payload = {
             "data_start": self.context.data_start,
@@ -195,40 +194,26 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
                 name: strategy.get_artifact_stamp()
                 for name, strategy in sorted(self._strategies.items())
             },
-            "accounts": {
-                name: [
-                    account.to_dict()
-                    for account in sorted(
-                        strategy.get_accounts(), key=lambda a: a.name
-                    )
-                    if isinstance(account, SimulatedAccount)
-                ]
-                for name, strategy in sorted(self._strategies.items())
-            },
         }
         return hashlib.sha256(stable_dumps(payload).encode()).hexdigest()
 
     @override
     def _prepare_run(self, *, project: str | None, run: str | None) -> None:
-        """Stores the run's identity in its dir, see _get_run_identity(): one run holds one identity.
+        """Stores an mtflow run's identity in its dir, see _get_run_identity(): one mtflow run holds one identity.
 
-        default_run holding another identity is cleared first, so it only ever holds the latest run.
-        An mtflow run holding another identity raises, it's never cleared.
+        default_run is left as is, never cleared: each artifact in it is checked against its own stamp on load,
+        e.g. a trading df of another data range is stale (see DataFrameMixin.load_df()), so a strategy backtest
+        never deletes the model a model backtest saved in it.
+        An mtflow run holding another identity raises: its files are referenced by the artifacts it logged.
         """
+        is_default_run = run is None
+        if is_default_run:
+            return
         identity = self._get_run_identity()
         stored_identity = self._feed.load_run_identity()
         if stored_identity == identity:
             return
-        is_default_run = run is None
-        if is_default_run:
-            # also clears what an older pfund stored without an identity, silently
-            reason = (
-                "it holds another run (different code, setup, accounts or data range)"
-                if stored_identity is not None
-                else None
-            )
-            self._clear_run(reason=reason)
-        elif stored_identity is not None:
+        if stored_identity is not None:
             raise RuntimeError(
                 f"run {run!r} holds another run (different code, setup, accounts or data range), use a new run"
             )

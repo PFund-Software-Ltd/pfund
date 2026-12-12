@@ -378,20 +378,6 @@ class BaseEngine[
             run: the mtflow run's name, None for default_run.
         """
 
-    def _clear_run(self, reason: str | None = None) -> None:
-        """Deletes everything default_run stored, see PFundEngineFeed.clear_run().
-
-        Args:
-            reason: why it's cleared, logged as a warning, e.g. it holds another run. None clears it silently.
-        """
-        from pfund._pfeed_source.base.data_model import PFundBaseDataModel
-
-        if reason is not None:
-            self._logger.warning(
-                f"clearing {PFundBaseDataModel.DEFAULT_RUN_NAME}: {reason}"
-            )
-        self._feed.clear_run()
-
     def _create_mtflow_run_metadata(self) -> dict[str, Any]:
         """pfund's summary of the run in its mtflow run's row: what ran, on what and over which period.
 

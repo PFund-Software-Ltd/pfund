@@ -414,6 +414,20 @@ class TradeEngine(
                 reason="every start is a new run, use mtflow to keep past runs"
             )
 
+    def _clear_run(self, reason: str | None = None) -> None:
+        """Deletes everything default_run stored, see PFundEngineFeed.clear_run().
+
+        Args:
+            reason: why it's cleared, logged as a warning, e.g. it holds another run. None clears it silently.
+        """
+        from pfund._pfeed_source.base.data_model import PFundBaseDataModel
+
+        if reason is not None:
+            self._logger.warning(
+                f"clearing {PFundBaseDataModel.DEFAULT_RUN_NAME}: {reason}"
+            )
+        self._feed.clear_run()
+
     @override
     def run(self, *, run: MTFlowRun | None = None):
         if self.is_running():

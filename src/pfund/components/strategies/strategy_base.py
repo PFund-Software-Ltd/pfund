@@ -136,8 +136,16 @@ class BaseStrategy(ComponentMixin, ABC, metaclass=MetaStrategy):
         }
 
     def _component_fields(self) -> dict[str, Any]:
+        from pfund.simulated.simulated_account import SimulatedAccount
+
         return {
             **super()._component_fields(),
+            # declared on the strategy like its datas, its trading df (fills, positions) depends on the starting balances
+            "accounts": [
+                account.to_dict()
+                for account in sorted(self.get_accounts(), key=lambda a: a.name)
+                if isinstance(account, SimulatedAccount)
+            ],
             # child stamps, not names, see ComponentMixin._component_fields()
             "strategies": {
                 name: strategy.get_artifact_stamp()

@@ -118,7 +118,7 @@ class BacktestModelMixin(BacktestMixin):
         - train of fold k / trainval: the same split, e.g. to resume training
 
         Raises:
-            FileNotFoundError: if none of them is saved, listing the models trained under the current data setup.
+            FileNotFoundError: if none of them is saved, listing the models trained in the run under the current dataset_splits.
         """
         part, fold = split
         loadable_splits: list[tuple[SplitPart, FoldNum | None]]
@@ -148,11 +148,15 @@ class BacktestModelMixin(BacktestMixin):
             for saveable_split in saveable_splits
             if self._get_model_path(saveable_split).exists()
         ]
+        # <run>/models/<name>/<split dirs>/<file>: the model's path depends only on the run, its name and the split
+        split_parts = self._get_split_relative_path(split).parts
+        split_dir = split_parts[0]
+        run_name = self._get_model_path(split).parents[len(split_parts) + 2].name
         trained = (
             "found models trained on " + ", ".join(map(_format, trained_splits))
             if trained_splits
-            else "found no trained model under the current data setup (data range, dataset_splits, declared data), "
-            + "if it changed since training, find the model with `pfund model list`"
+            else f"found no trained model in run '{run_name}' under {split_dir}: it was never saved, "
+            + "or saved in another run or under other dataset_splits, find it with `pfund model list`"
         )
         raise FileNotFoundError(
             f"'{self.name}' under engine.use_split({_format(split)}) loads a model trained on "

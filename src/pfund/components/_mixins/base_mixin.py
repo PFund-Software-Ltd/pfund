@@ -514,7 +514,8 @@ class ComponentBaseMixin:
         """Declare how the component is used, hashed by _component_sha256.
 
         Only what is declared on the component itself: anything on self.context (e.g. the data range,
-        the engine name) belongs to the run, which the run path already separates.
+        the engine name) isn't part of its setup; the data range is stamped on the trading df instead,
+        see DataArtifactMetadata.
         """
         return {
             "class_name": self.__class__.__name__,

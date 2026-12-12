@@ -1515,3 +1515,81 @@ class TestBacktestModelAutoLoad:
 
         with pytest.raises(FileNotFoundError, match="/missing/model.joblib"):
             child._materialize()
+
+
+class TestStrategyAccountsInSetup:
+    """A strategy's simulated accounts are part of its setup, so its artifacts go stale when they change."""
+
+    @staticmethod
+    def _component_sha256(**account_kwargs: Any) -> str:
+        engine = BacktestEngine(data_range="1y", settings=BacktestEngineSettings())
+        strategy = engine.add_strategy(MyStrategy(), "1m", name="alpha")
+        # named: a default name counts up per account created in the process, e.g. SimulatedAccount-2
+        strategy.add_account(
+            pf.SimulatedAccount("bybit", name="main", **account_kwargs)
+        )
+        sha256 = strategy._component_sha256
+        BacktestEngine._remove_singleton()
+        return sha256
+
+    def test_same_accounts_give_the_same_hash(self):
+        assert self._component_sha256(
+            balances={"USDT": 10_000}
+        ) == self._component_sha256(balances={"USDT": 10_000})
+
+    def test_other_balances_change_the_hash(self):
+        assert self._component_sha256(
+            balances={"USDT": 10_000}
+        ) != self._component_sha256(balances={"USDT": 1_000_000})
+
+    def test_other_positions_change_the_hash(self):
+        assert self._component_sha256(
+            positions={"BTC_USDT_PERP": 0.1}
+        ) != self._component_sha256(positions={"BTC_USDT_PERP": 0.2})
+
+
+class TestPrepareRun:
+    """default_run is never cleared nor given an identity, an mtflow run keeps one identity."""
+
+    @staticmethod
+    def _set_run(engine: BacktestEngine, run: str | None) -> None:
+        engine._feed.set_run(
+            env=engine.env,
+            lakehouse_path=engine.context.lakehouse_path,
+            project=None,
+            run=run,
+        )
+
+    def test_default_run_is_left_as_is(
+        self, engine: BacktestEngine, mocker: MockerFixture
+    ):
+        self._set_run(engine, run=None)
+        clear_run = mocker.patch.object(engine._feed, "clear_run")
+        mocker.patch.object(engine, "_get_run_identity", return_value="a")
+        engine._prepare_run(project=None, run=None)
+        mocker.patch.object(engine, "_get_run_identity", return_value="b")
+        engine._prepare_run(project=None, run=None)
+
+        clear_run.assert_not_called()
+        assert engine._feed.load_run_identity() is None
+
+    def test_tracked_run_accepts_its_own_identity(
+        self, engine: BacktestEngine, mocker: MockerFixture
+    ):
+        self._set_run(engine, run="run_001")
+        mocker.patch.object(engine, "_get_run_identity", return_value="a")
+        engine._prepare_run(project=None, run="run_001")
+        engine._prepare_run(project=None, run="run_001")
+
+        assert engine._feed.load_run_identity() == "a"
+
+    def test_tracked_run_rejects_another_identity(
+        self, engine: BacktestEngine, mocker: MockerFixture
+    ):
+        self._set_run(engine, run="run_001")
+        mocker.patch.object(engine, "_get_run_identity", return_value="a")
+        engine._prepare_run(project=None, run="run_001")
+        mocker.patch.object(engine, "_get_run_identity", return_value="b")
+
+        with pytest.raises(RuntimeError, match="holds another run"):
+            engine._prepare_run(project=None, run="run_001")

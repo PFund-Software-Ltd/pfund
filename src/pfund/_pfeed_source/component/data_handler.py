@@ -97,7 +97,8 @@ class DatasetArtifactMetadata(ArtifactMetadata):
 
     No data selection (incl. the data range and the split): an artifact may be loaded under another one on purpose,
     e.g. a model trained on train is loaded under test, see BaseModel.load(artifact_path=...).
-    What a model was trained on is stamped by ModelArtifactMetadata.trained_on instead.
+    What a model was trained on is stamped by ModelArtifactMetadata.trained_on instead;
+    the trading df, never reused on another range, stamps its data range, see DataArtifactMetadata.
     """
 
     # hash of the code that wrote the artifact (component._source_sha256), stamped per artifact, not in metadata.json:
@@ -121,6 +122,12 @@ class DataArtifactMetadata(DatasetArtifactMetadata):
     # the signal columns of the trading df (component._signal_cols when it is written), stamped with the df:
     # metadata.json is written at build time, before default names are filled in by to_signals().
     signal_cols: list[str]
+    # the engine's data range the df was computed on (None for an open end, e.g. live trading without data_range),
+    # a df of another range is stale, see DataFrameMixin.load_df(); not on DatasetArtifactMetadata,
+    # a model's weights may be used on another range on purpose, see ModelArtifactMetadata.trained_on;
+    # None by default, so a df stamped before the range was goes stale instead of failing to parse
+    data_start: datetime.date | None = None
+    data_end: datetime.date | None = None
 
     @classmethod
     def from_component(cls, component: Component) -> Self:
@@ -128,6 +135,8 @@ class DataArtifactMetadata(DatasetArtifactMetadata):
             source_sha256=component._source_sha256,
             component_sha256=component._component_sha256,
             signal_cols=list(component._signal_cols),
+            data_start=component.context.data_start,
+            data_end=component.context.data_end,
         )
 
 

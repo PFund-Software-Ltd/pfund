@@ -116,9 +116,10 @@ class ArtifactMixin:
         - `_component_sha256` answers "were these produced by this component as it is set up now?",
           i.e. the same params, config and children.
         - `_source_sha256` answers "were these produced by the code that's running now?"
-        - the data selection (incl. the data range and the split) isn't stamped: the trading df, model and
-          checkpoints are stored at their own relative paths, see _get_artifact_relative_path(), but a model
-          may be loaded from another one on purpose (artifact_path), what it was trained on is its trained_on.
+        - the data selection isn't in these hashes: the split is in the artifact's relative path,
+          see _get_artifact_relative_path(); the trading df stamps the data range it was computed on,
+          see DataArtifactMetadata; a model may be loaded under another data selection on purpose
+          (artifact_path), what it was trained on is its trained_on.
         See _get_stale_reason().
         """
         try:
@@ -148,7 +149,8 @@ class ArtifactMixin:
     def get_artifact_stamp(self) -> dict[str, str]:
         """Return the component and source hashes, also callable through ActorProxy.
 
-        No data hash: the data range is the run's, and any split scoping is in the artifact's relative path, see _get_artifact_relative_path().
+        No data hash: the trading df stamps its data range itself (see DataArtifactMetadata),
+        and any split scoping is in the artifact's relative path, see _get_artifact_relative_path().
         """
         return {
             "component_sha256": self._component_sha256,
@@ -287,6 +289,8 @@ class ArtifactMixin:
 
         The data selection (incl. the data range and the split) isn't checked: an artifact may be loaded under
         another one on purpose, e.g. a model trained on train is loaded under test via artifact_path.
+        The trading df's data range is checked by DataFrameMixin.load_df() instead, not here: a model's weights
+        may be used on another range on purpose.
         Whether a loaded model is used on the rows it was trained on is warned by BacktestModelMixin._warn_if_in_sample().
 
         Args:

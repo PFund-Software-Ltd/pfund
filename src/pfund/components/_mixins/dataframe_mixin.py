@@ -62,7 +62,7 @@ class DataFrameMixin(ComponentBaseMixin):
         Raises:
             FileNotFoundError: the trading df isn't stored.
             StaleArtifactError: the trading df was written with a different setup or by different code,
-                its signals can't be reused, see _get_stale_reason().
+                its signals can't be reused, see _get_stale_reason(); or it was computed on another data range.
         """
         from pfund.errors import StaleArtifactError
 
@@ -79,7 +79,16 @@ class DataFrameMixin(ComponentBaseMixin):
             raise StaleArtifactError(
                 f"'{self.name}' saved trading df is stale: {reason}"
             )
-        if metadata and metadata.signal_cols:
+        # checked here, not in _get_stale_reason(): a model's weights may be used on another range on purpose
+        metadata = cast("DataArtifactMetadata", metadata)
+        stamped_range = (metadata.data_start, metadata.data_end)
+        engine_range = (self.context.data_start, self.context.data_end)
+        if stamped_range != engine_range:
+            raise StaleArtifactError(
+                f"'{self.name}' saved trading df is stale: it was computed on the data range "
+                + f"{stamped_range[0]} -> {stamped_range[1]}, the engine runs {engine_range[0]} -> {engine_range[1]}"
+            )
+        if metadata.signal_cols:
             component.set_signal_cols(metadata.signal_cols)
         return cast("pl.LazyFrame", data)
 
