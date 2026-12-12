@@ -51,14 +51,15 @@
 	</section>
 {:else}
 	<!-- Normal state: metadata loaded successfully -->
+	<!-- overflow-x-clip: the title letters slide in from 100px to the right; without it they widen the page mid-animation -->
 	<section
-		class="mt-[12vh] flex min-h-[60vh] flex-col items-center justify-center gap-6 px-4 text-center"
+		class="mt-[8vh] flex min-h-[60vh] flex-col items-center justify-center gap-6 overflow-x-clip px-4 text-center sm:mt-[12vh]"
 	>
 		<h1
-			class="flex flex-wrap justify-center gap-x-2 text-6xl font-bold tracking-tight text-tx50 md:text-7xl"
+			class="flex max-w-full flex-wrap justify-center gap-x-2 text-4xl font-bold tracking-tight text-tx50 sm:text-6xl md:text-7xl"
 		>
 			{#each data.name.split(' ') as word, wordIndex}
-				<span class="inline-flex">
+				<span class="inline-flex max-w-full flex-wrap justify-center">
 					{#each word.split('') as char, charIndex}
 						<span
 							class="animate-slide-in inline-block opacity-0"
@@ -71,17 +72,17 @@
 				</span>
 			{/each}
 		</h1>
-		<p class="max-w-2xl text-xl text-tx300 md:text-2xl">
+		<p class="max-w-2xl text-lg text-tx300 sm:text-xl md:text-2xl">
 			{data.summary}
 		</p>
 
-		<div class="flex flex-wrap justify-center gap-4">
+		<div class="flex w-full max-w-xs flex-col gap-3 sm:w-auto sm:max-w-none sm:flex-row sm:gap-4">
 			{#if repositoryUrl}
 				<a
 					href={repositoryUrl}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="group flex transform items-center gap-2 rounded-lg bg-yellow-400 px-6 py-3 font-semibold text-gray-900 shadow-lg transition-all duration-200 hover:scale-105 hover:bg-yellow-500 hover:shadow-xl dark:bg-yellow-400 dark:text-gray-900 dark:hover:bg-yellow-500"
+					class="group flex transform items-center justify-center gap-2 rounded-lg bg-yellow-400 px-6 py-3 font-semibold text-gray-900 shadow-lg transition-all duration-200 hover:scale-105 hover:bg-yellow-500 hover:shadow-xl dark:bg-yellow-400 dark:text-gray-900 dark:hover:bg-yellow-500"
 				>
 					<StarIcon size={20} filled={true} class="star-blink" />
 					Star on GitHub
@@ -91,7 +92,7 @@
 				<a
 					href={devContentUrl('doc') || `${resolve('doc')}/`}
 					rel="external noopener noreferrer"
-					class="rounded-lg bg-pm500 px-6 py-3 font-medium text-white transition-colors hover:bg-pm600"
+					class="rounded-lg bg-pm500 px-6 py-3 text-center font-medium text-white transition-colors hover:bg-pm600"
 				>
 					Go to Documentation
 				</a>
@@ -103,11 +104,11 @@
 				src={resolve('readme_py/readme_py.html')}
 				title="README"
 				loading="lazy"
-				class="mb-28 h-[96vh] w-full max-w-4xl rounded-2xl border border-bg300 bg-bg100 text-left shadow-lg"
+				class="mb-16 h-[80vh] w-full max-w-4xl rounded-2xl border border-bg300 bg-bg100 text-left shadow-lg sm:mb-28 md:h-[96vh]"
 			></iframe>
 		{:else if data.description}
 			<div
-				class="w-full max-w-4xl rounded-2xl border border-bg300 bg-bg100 px-6 py-8 text-left shadow-lg"
+				class="w-full max-w-4xl rounded-2xl border border-bg300 bg-bg100 px-4 py-6 text-left shadow-lg sm:px-6 sm:py-8"
 			>
 				<MarkdownRenderer content={data.description} />
 			</div>
