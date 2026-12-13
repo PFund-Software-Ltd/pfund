@@ -1,4 +1,5 @@
 """Tests a model's backtesting flow end to end: train, save and load it under the dataset splits."""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -18,6 +19,7 @@ from polars.testing import assert_frame_equal
 from sklearn.linear_model import LinearRegression
 
 import pfund as pf
+from pfund.backtest.cv.dataset_splits import TrainedOn
 from pfund.components.bar_dataframe import KEY_COLS
 
 
@@ -60,6 +62,7 @@ def model_case(request: pytest.FixtureRequest) -> ModelCase:
 @pytest.fixture
 def setup_engine(fake_data_config: pf.DataConfig, model_case: ModelCase):
     """Builds an engine with one linear regression model on fake 1m BTC_USDT_PERP data, not run yet."""
+
     def _setup_engine(dataset_splits=None):
         engine = pf.BacktestEngine(
             mode="vectorized",
@@ -74,6 +77,7 @@ def setup_engine(fake_data_config: pf.DataConfig, model_case: ModelCase):
             config=fake_data_config,
         )
         return engine, model
+
     return _setup_engine
 
 
@@ -107,7 +111,9 @@ def assert_save_df_round_trip(model, pred) -> None:
 
 
 def test_train_save_load(setup_engine, model_case: ModelCase):
-    engine, model = setup_engine()  # no dataset split: 100% train, no use_split() needed
+    engine, model = (
+        setup_engine()
+    )  # no dataset split: 100% train, no use_split() needed
     engine.run()
     assert not model.X.is_empty()
     train(model, model_case)
@@ -140,8 +146,8 @@ def test_train_save_load_under_cross_validation(setup_engine, model_case: ModelC
     engine.run()
     assert engine.dataset_splits.num_folds == 2
     for fold in range(engine.dataset_splits.num_folds):
-        # a fresh model per fold, pfund doesn't reset it; before use_split(), which checks the model in memory
-        model.model = model_case.make()
+        # a fresh model per fold; before use_split(), which checks the model in memory
+        model.reset()
         with engine.use_split("train", fold=fold):
             assert not model.X.is_empty()
             train(model, model_case)
@@ -152,7 +158,7 @@ def test_train_save_load_under_cross_validation(setup_engine, model_case: ModelC
             pred = assert_load_restores_model(model, model_case)
             assert_save_df_round_trip(model, pred)
     # refit on everything before test
-    model.model = model_case.make()
+    model.reset()
     with engine.use_split("trainval"):
         train(model, model_case)
         model.save()
@@ -161,3 +167,21 @@ def test_train_save_load_under_cross_validation(setup_engine, model_case: ModelC
         # under test, load() must find the trainval refit, not a fold's model
         pred = assert_load_restores_model(model, model_case)
         assert_save_df_round_trip(model, pred)
+
+
+def test_reset_starts_trained_on_afresh(setup_engine, model_case: ModelCase):
+    engine, model = setup_engine(
+        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
+    )
+    engine.run()
+    with engine.use_split("train", fold=0):
+        train(model, model_case)
+        model.save()
+    # without reset(), the next save() assumes fold 1's training continued from fold 0's weights
+    model.reset()
+    with engine.use_split("train", fold=1):
+        train(model, model_case)
+        model.save()
+    assert model.trained_on == [
+        TrainedOn.from_dataset_splits(engine.dataset_splits, "train", fold=1)
+    ]

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 if TYPE_CHECKING:
     from torch import Tensor
@@ -91,6 +91,14 @@ class PyTorchModel[UnderlyingModelT: nn.Module = nn.Module](
             else:
                 seen.add(identity)
         return tied_keys
+
+    @override
+    def _get_initial_weights(self) -> bytes | None:
+        # a lazy module's weights only exist after its first forward(), there's nothing to encode yet
+        tensors = [*self.model.parameters(), *self.model.buffers()]
+        if any(nn.parameter.is_lazy(tensor) for tensor in tensors):
+            return None
+        return super()._get_initial_weights()
 
     def _encode(self) -> bytes:
         # safetensors refuses tensors that share memory (e.g. head.weight = emb.weight) and

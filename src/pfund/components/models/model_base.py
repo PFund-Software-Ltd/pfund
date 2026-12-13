@@ -122,6 +122,8 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         ):
             self._set_source_file_path(source_file_path)
         self._assert_no_model_method_collisions()
+        # the weights as added, restored by reset(); None if they can't be encoded yet, see _get_initial_weights()
+        self._initial_weights: bytes | None = self._get_initial_weights()
 
     @property
     def model(self) -> UnderlyingModelT:
@@ -353,6 +355,34 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     @abstractmethod
     def _restore_state(self, state: Any) -> None:
         """Restores a decoded state into the model, e.g. load_state_dict()."""
+
+    def _get_initial_weights(self) -> bytes | None:
+        """The model's weights as added, for reset(); None if they can't be encoded yet, e.g. a lazy torch module."""
+        return self._encode()
+
+    def reset(self) -> None:
+        """Puts the model back to its weights when it was added, with no training history (trained_on).
+
+        Call it to train from scratch, e.g. per cross-validation fold: without it, a save() after training
+        again assumes the training continued from the current weights and adds the split to trained_on.
+        Unlike torch's reset_parameters(), the weights aren't re-randomized, they're the same as when added.
+        A torch module's weights are restored in place, so references to it (e.g. an optimizer) stay valid,
+        though an optimizer's own state (e.g. momentum) isn't reset.
+        Until it's trained and saved again, the model counts as not loaded, predict() raises.
+
+        Raises:
+            RuntimeError: the weights couldn't be encoded when the model was added, e.g. a lazy torch module.
+        """
+        if self._initial_weights is None:
+            raise RuntimeError(
+                f"cannot reset '{self.name}': its weights weren't initialized when it was added (e.g. a lazy torch module), "
+                + "set a fresh model instead, model.model = ..."
+            )
+        self._restore_state(self._decode(self._initial_weights))
+        # after _restore_state(): an sklearn model is restored through the model setter, which clears them too
+        self._last_weights_sha256 = None
+        self._model_sha256 = None
+        self._trained_on = []
 
     def load(
         self,
