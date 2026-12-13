@@ -29,7 +29,12 @@ class BacktestModelMixin(BacktestMixin):
     def _materialize(self):
         # Child models may need their weights to generate signals during build.
         if not self._is_backtestee:
-            cast("BaseModel", self)._auto_load()
+            model = cast("BaseModel", self)
+            model._auto_load()
+            # before its saved trading df is reused: without a loaded model, the df can't be checked
+            # against the saved model, its signals may be another model's, see BaseModel._get_trading_df_stale_reason()
+            if self.backtest_mode == BacktestMode.VECTORIZED:
+                model._assert_loaded()
         super()._materialize()
 
     def _assert_loaded(self) -> None:

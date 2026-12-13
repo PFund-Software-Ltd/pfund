@@ -1260,9 +1260,13 @@ class TestTrainedOn:
             TrainedOn(**{**base, "data_start": datetime.date(2024, 1, 11)})
         with pytest.raises(ValidationError, match="'trainval' takes no fold"):
             TrainedOn(**{**base, "part": "trainval", "fold": 0})
-        with pytest.raises(ValidationError, match="'train' requires a non-negative fold"):
+        with pytest.raises(
+            ValidationError, match="'train' requires a non-negative fold"
+        ):
             TrainedOn(**{**base, "part": "train", "fold": None})
-        with pytest.raises(ValidationError, match="'train' requires a non-negative fold"):
+        with pytest.raises(
+            ValidationError, match="'train' requires a non-negative fold"
+        ):
             TrainedOn(**{**base, "part": "train", "fold": -1})
         with pytest.raises(ValidationError, match="interval start"):
             TrainedOn(**{**base, "intervals": ((JAN[7], JAN[7]),)})
@@ -1275,7 +1279,9 @@ class TestTrainedOn:
         holdout = _trained_on((JAN[0], JAN[7]))
         assert "\n" not in str(holdout)
         assert "(fold 0)" not in str(holdout)
-        assert str(holdout).startswith("train set [2024-01-01 00:00:00, 2024-01-08 00:00:00)")
+        assert str(holdout).startswith(
+            "train set [2024-01-01 00:00:00, 2024-01-08 00:00:00)"
+        )
 
         cv = TrainedOn(
             data_start=datetime.date(2024, 1, 1),
@@ -1353,9 +1359,7 @@ class TestTrainedOnProperty:
     ):
         from pfund.errors import InSampleWarning
 
-        encode = mocker.patch.object(
-            split_model, "_encode", side_effect=[b"v1", b"v2"]
-        )
+        encode = mocker.patch.object(split_model, "_encode", side_effect=[b"v1", b"v2"])
         mocker.patch.object(split_model._feed, "save_artifact")
 
         with split_engine.use_split("train"):
@@ -1452,9 +1456,7 @@ class TestSaveIsBacktestOnly:
             pytest.param(
                 lambda model: model.load_checkpoint(step=1), id="load_checkpoint"
             ),
-            pytest.param(
-                lambda model: model.load(split="train"), id="load_with_split"
-            ),
+            pytest.param(lambda model: model.load(split="train"), id="load_with_split"),
         ],
     )
     def test_raises_outside_the_backtest_engine(self, call: Callable[[Any], Any]):
@@ -1480,7 +1482,9 @@ class TestBacktestModelAutoLoad:
         load_mock = mocker.patch.object(child, "load")
         mocker.patch("pfund.backtest._mixins.backtest_mixin.BacktestMixin._materialize")
 
-        child._materialize()
+        # nothing loaded: raises before its saved trading df would be reused
+        with pytest.raises(RuntimeError, match="has not been loaded"):
+            child._materialize()
 
         load_mock.assert_not_called()
 
@@ -1492,7 +1496,12 @@ class TestBacktestModelAutoLoad:
             name="child",
             load="split=721_1d/trainval/model.joblib",
         )
-        load_mock = mocker.patch.object(child, "load")
+        # a real load() sets the hash _assert_loaded() checks
+        load_mock = mocker.patch.object(
+            child,
+            "load",
+            side_effect=lambda **_: setattr(child, "_last_weights_sha256", "loaded"),
+        )
         mocker.patch("pfund.backtest._mixins.backtest_mixin.BacktestMixin._materialize")
 
         child._materialize()

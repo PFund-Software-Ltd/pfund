@@ -287,8 +287,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         """
         if self._last_weights_sha256 is None:
             raise RuntimeError(
-                f"'{self.name}' has not been loaded, pfund won't call its predict() on untrained weights: "
-                + "call model.load() (needed when it was added with load=False), or save() it after training"
+                f"'{self.name}' has not been loaded, call model.load() to load back a trained model"
             )
 
     def _get_signals_model_sha256(self) -> str | None:
@@ -306,7 +305,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     def _get_trading_df_stale_reason(
         self, metadata: DataArtifactMetadata
     ) -> str | None:
-        # not without a loaded model, e.g. load=False: its saved trading df is used as is, predict() isn't called
+        # not without a loaded model: nothing to compare with, a vectorized backtest raises before, see BacktestModelMixin._materialize()
         is_loaded = self._model_sha256 is not None
         if is_loaded and metadata.model_sha256 != self._model_sha256:
             return "its signals were predicted by another model than the loaded one, e.g. it was trained again since"
