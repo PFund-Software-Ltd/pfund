@@ -210,9 +210,7 @@ class BacktestModelMixin(BacktestMixin):
         # the trained_on entries' intervals merged, i.e. every time range the model has seen
         seen: list[tuple[datetime.datetime, datetime.datetime]] = []
         for start, end in sorted(
-            interval
-            for entry in trained_on
-            for interval in entry.intervals
+            interval for entry in trained_on for interval in entry.intervals
         ):
             if seen and start <= seen[-1][1]:
                 seen[-1] = (seen[-1][0], max(seen[-1][1], end))
@@ -265,9 +263,13 @@ class BacktestModelMixin(BacktestMixin):
             self._trained_on = previous_trained_on
             raise
         model._last_weights_sha256 = weights_sha256
+        # the hash of the bytes just written, i.e. of the saved model file
+        model._model_sha256 = weights_sha256
         self._log_artifact(ArtifactType.model)
 
-    def _resolve_trained_on_for_save(self, *, weights_sha256: str | None = None) -> list[TrainedOn]:
+    def _resolve_trained_on_for_save(
+        self, *, weights_sha256: str | None = None
+    ) -> list[TrainedOn]:
         """What the model was trained on (BaseModel.trained_on), set before it's stamped on a model or checkpoint artifact:
         its existing trained_on, followed by the split set by engine.use_split(),
         unless it's already the last, e.g. a resumed checkpoint's.
@@ -373,6 +375,8 @@ class BacktestModelMixin(BacktestMixin):
         # the user gets the rest, and a save() continues from the checkpoint's trained_on
         model._restore_state(checkpoint.pop(model._checkpoint_model_key))
         model._last_weights_sha256 = model._weights_sha256()
+        # a checkpoint's weights are no saved model
+        model._model_sha256 = None
         model._trained_on = list(metadata.trained_on) if metadata else []
         self._use_artifact(ArtifactType.checkpoint, artifact_path, checkpoint_step=step)
         self._warn_if_in_sample(self.context._active_split)
@@ -406,4 +410,6 @@ class BacktestModelMixin(BacktestMixin):
             self._trained_on = previous_trained_on
             raise
         model._last_weights_sha256 = weights_sha256
+        # trained on since the last save(), the weights are no saved model
+        model._model_sha256 = None
         self._log_artifact(ArtifactType.checkpoint, checkpoint_step=step)

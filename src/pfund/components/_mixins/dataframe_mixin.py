@@ -62,7 +62,8 @@ class DataFrameMixin(ComponentBaseMixin):
         Raises:
             FileNotFoundError: the trading df isn't stored.
             StaleArtifactError: the trading df was written with a different setup or by different code,
-                its signals can't be reused, see _get_stale_reason(); or it was computed on another data range.
+                its signals can't be reused, see _get_stale_reason(); or it was computed on another data range,
+                or by another model, see _get_trading_df_stale_reason().
         """
         from pfund.errors import StaleArtifactError
 
@@ -88,9 +89,19 @@ class DataFrameMixin(ComponentBaseMixin):
                 f"'{self.name}' saved trading df is stale: it was computed on the data range "
                 + f"{stamped_range[0]} -> {stamped_range[1]}, the engine runs {engine_range[0]} -> {engine_range[1]}"
             )
+        if reason := self._get_trading_df_stale_reason(metadata):
+            raise StaleArtifactError(
+                f"'{self.name}' saved trading df is stale: {reason}"
+            )
         if metadata.signal_cols:
             component.set_signal_cols(metadata.signal_cols)
         return cast("pl.LazyFrame", data)
+
+    def _get_trading_df_stale_reason(
+        self, metadata: DataArtifactMetadata
+    ) -> str | None:
+        """Why the trading df stamped with `metadata` is stale for a component type, None if it isn't, e.g. see BaseModel's."""
+        return None
 
     def _has_signals(self) -> bool:
         """True if the trading df is a complete one (features + signals), i.e. every signal column is in it.

@@ -15,7 +15,10 @@ if TYPE_CHECKING:
     from sklearn.base import BaseEstimator
     from torch import Tensor
 
-    from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
+    from pfund._pfeed_source.component.data_handler import (
+        DataArtifactMetadata,
+        ModelArtifactMetadata,
+    )
     from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart, TrainedOn
     from pfund.engines.contexts.base_engine_context import BaseEngineContext
     from pfund.enums import RunMode
@@ -73,6 +76,21 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
 
     The default is Any, not UnderlyingModel: BaseModel is invariant in it (self.model is writable),
     so a bare BaseModel annotation, e.g. a [ModelT: BaseModel] bound, must accept any BaseModel[...].
+
+    Two hashes, set by load() and save(), both None until one of them runs:
+    - _last_weights_sha256: hash of _encode() of the model in memory, i.e. the weights as they are now.
+      Compared with a fresh _weights_sha256() to tell whether the weights changed since, i.e. it was trained,
+      e.g. save() adds a trained_on entry only then, see BacktestModelMixin._resolve_trained_on_for_save().
+    - _model_sha256: hash of the saved model file's bytes, i.e. which saved model the weights are.
+      Stamped on the trading df by save_df() (see _get_signals_model_sha256()) and compared on load_df(),
+      to tell whether the df was predicted by the loaded model, see _get_trading_df_stale_reason().
+    They're equal after save(), and after load() for torch. Not after load() for sklearn: joblib.dump() of the
+    loaded copy gives other bytes than the file the trained object was dumped to, though it's the same model, e.g.
+        F = joblib.dump(trained)        # the file, save() writes it: _model_sha256 = hash(F)
+        loaded = joblib.load(F)         # load(): same model, a new Python object
+        X = joblib.dump(loaded)         # X != F: _last_weights_sha256 = hash(X), _model_sha256 = hash(F)
+    So neither can do the other's job: the df's stamp hash(F) never equals hash(X),
+    and a fresh dump of the loaded model, hash(X), never equals hash(F).
     """
 
     _allowed_model_method_collisions: ClassVar[frozenset[str]] = frozenset({"predict"})
@@ -89,6 +107,9 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         self._trained_on: list[TrainedOn] = []
         # sha256 of the model's weights at the last load/save, None if never loaded or saved
         self._last_weights_sha256: str | None = None
+        # sha256 of the saved model file the weights came from (load) or went to (save), None if neither;
+        # the file's bytes, unlike _last_weights_sha256: e.g. joblib doesn't reproduce an sklearn model's bytes after a load
+        self._model_sha256: str | None = None
         # whether _materialize() auto-loads the model (True), skips loading (False), or loads an artifact_path
         self._load_path: bool | str | Path = True
         self.model = model
@@ -115,6 +136,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         """
         self._model: UnderlyingModelT = model
         self._last_weights_sha256 = None
+        self._model_sha256 = None
         self._trained_on = []
 
     def _assert_no_model_method_collisions(self) -> None:
@@ -269,6 +291,27 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 + "call model.load() (needed when it was added with load=False), or save() it after training"
             )
 
+    def _get_signals_model_sha256(self) -> str | None:
+        """The saved model the current weights are, stamped on the trading df, see DataArtifactMetadata.model_sha256.
+
+        None if the weights changed since the last load/save, e.g. trained again, they're no saved model.
+        """
+        is_weights_unchanged = (
+            self._last_weights_sha256 is not None
+            and self._last_weights_sha256 == self._weights_sha256()
+        )
+        return self._model_sha256 if is_weights_unchanged else None
+
+    @override
+    def _get_trading_df_stale_reason(
+        self, metadata: DataArtifactMetadata
+    ) -> str | None:
+        # not without a loaded model, e.g. load=False: its saved trading df is used as is, predict() isn't called
+        is_loaded = self._model_sha256 is not None
+        if is_loaded and metadata.model_sha256 != self._model_sha256:
+            return "its signals were predicted by another model than the loaded one, e.g. it was trained again since"
+        return None
+
     @override
     def start(self) -> None:
         # once before the first bar: a raise inside the per-bar forward() is only logged, trading would go on
@@ -343,6 +386,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         self._restore_state(self._decode(data))
         # re-encoded, not the file's bytes: e.g. joblib doesn't reproduce an sklearn model's bytes after a load
         self._last_weights_sha256 = self._weights_sha256()
+        self._model_sha256 = hashlib.sha256(data).hexdigest()
         self._trained_on = list(metadata.trained_on) if metadata else []
 
     @property
