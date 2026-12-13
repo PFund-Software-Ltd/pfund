@@ -302,6 +302,15 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         return self._model_sha256 if is_weights_unchanged else None
 
     @override
+    def get_artifact_stamp(self) -> dict[str, str | None]:
+        # the saved model too: a parent's trading df holds signals derived from this model's,
+        # so a retrained and saved model must make it stale, not only this model's own trading df
+        return {
+            **super().get_artifact_stamp(),
+            "model_sha256": self._get_signals_model_sha256(),
+        }
+
+    @override
     def _get_trading_df_stale_reason(
         self, metadata: DataArtifactMetadata
     ) -> str | None:

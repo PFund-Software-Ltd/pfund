@@ -146,8 +146,11 @@ class ArtifactMixin:
             case _:
                 assert_never(artifact_type)
 
-    def get_artifact_stamp(self) -> dict[str, str]:
+    def get_artifact_stamp(self) -> dict[str, str | None]:
         """Return the component and source hashes, also callable through ActorProxy.
+
+        A parent hashes its children's stamps into its own _component_sha256, see BaseMixin._component_fields(),
+        so a change in a child's stamp makes the parent's artifacts stale too, e.g. see BaseModel's.
 
         No data hash: the trading df stamps its data range itself (see DataArtifactMetadata),
         and any split scoping is in the artifact's relative path, see _get_artifact_relative_path().

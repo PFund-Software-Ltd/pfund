@@ -613,7 +613,7 @@ def test_strategy_on_an_overlapping_range_warns_in_sample(
     _assert_recomputed(recompute_spy, "data range")
 
 
-# ----- Child features: their trading df is reused or recomputed by the same stamps, minus the model's -----
+# ----- Child features and parents of models: their trading df is reused or recomputed by their stamps, a child's included -----
 
 
 class CloseFeature(pf.Feature):
@@ -683,3 +683,44 @@ def test_model_df_is_recomputed_when_its_child_feature_changes(
     assert reasons.keys() == {feature.name, model.name}
     assert "setup" in reasons[feature.name]
     assert "setup" in reasons[model.name]
+
+
+def _run_strategy_with_feature_over_model(
+    data_config: pf.DataConfig, data_range: tuple[str, str]
+) -> tuple[str, str]:
+    """Runs strategy -> feature (a non-backtestee child) -> model, returns the feature's and the model's names."""
+    engine = pf.BacktestEngine(mode="vectorized", data_range=data_range)
+    strategy = engine.add_strategy(MyStrategy(), "1m")
+    strategy.add_account(pf.SimulatedAccount("bybit", balances={"USDT": 10_000}))
+    _add_data(strategy, data_config)
+    feature = strategy.add_feature(CloseFeature(), "1m")
+    _add_data(feature, data_config)
+    model = feature.add_model(LinearRegression(), "1m", df_form="wide")
+    _add_data(model, data_config)
+    engine.run()
+    BacktestEngine._remove_singleton()
+    return feature.name, model.name
+
+
+def test_parent_df_is_recomputed_when_its_child_model_is_retrained(
+    fake_data_config: pf.DataConfig, recompute_spy: Any
+):
+    _run_model_session(fake_data_config, ["train", "save", "save_df"])
+    # the feature's df is computed from the first model's signals and saved
+    _run_strategy_with_feature_over_model(fake_data_config, MODEL_RANGE)
+    recompute_spy.reset_mock()
+
+    # save_df() forgotten: the model's df is caught by its own stamp, the feature's only via its child's
+    _run_model_session(fake_data_config, ["retrain", "save"])
+    feature_name, model_name = _run_strategy_with_feature_over_model(
+        fake_data_config, MODEL_RANGE
+    )
+
+    reasons = {
+        call.args[0].name: call.kwargs["reason"]
+        for call in recompute_spy.call_args_list
+    }
+    assert reasons.keys() == {feature_name, model_name}
+    assert "another model" in reasons[model_name]
+    # the feature's df holds signals derived from the old model, its setup stamps the child model's saved file
+    assert "setup" in reasons[feature_name]
