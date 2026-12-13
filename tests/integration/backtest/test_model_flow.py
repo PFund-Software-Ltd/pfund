@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -21,6 +21,7 @@ from sklearn.linear_model import LinearRegression
 import pfund as pf
 from pfund.backtest.cv.dataset_splits import TrainedOn
 from pfund.components.bar_dataframe import KEY_COLS
+from pfund.errors import InSampleWarning
 
 
 @dataclass(frozen=True)
@@ -185,3 +186,107 @@ def test_reset_starts_trained_on_afresh(setup_engine, model_case: ModelCase):
     assert model.trained_on == [
         TrainedOn.from_dataset_splits(engine.dataset_splits, "train", fold=1)
     ]
+
+
+# --- continued training: without reset(), each save() on a new split adds it to trained_on ---
+# entering a train split that overlaps what the model was trained on warns (InSampleWarning) though
+# it's only trained there, ignored here; the warnings that matter are asserted with pytest.warns
+
+
+def expected_trained_on(
+    engine, *splits: tuple[Literal["train", "trainval"], int | None]
+) -> list[TrainedOn]:
+    return [
+        TrainedOn.from_dataset_splits(engine.dataset_splits, part, fold)
+        for part, fold in splits
+    ]
+
+
+@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
+def test_continued_training_under_holdout(setup_engine, model_case: ModelCase):
+    engine, model = setup_engine(dataset_splits=721)
+    engine.run()
+    with engine.use_split("train"):
+        train(model, model_case)
+        model.save()
+    assert model.trained_on == expected_trained_on(engine, ("train", 0))
+    with engine.use_split("trainval"):
+        train(model, model_case)
+        model.save()
+    with engine.use_split("test"):
+        # loads the trainval model: its stamp carries the whole history, not only the last split
+        assert_load_restores_model(model, model_case)
+    assert model.trained_on == expected_trained_on(
+        engine, ("train", 0), ("trainval", None)
+    )
+
+
+@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
+def test_continued_training_under_cross_validation(setup_engine, model_case: ModelCase):
+    engine, model = setup_engine(
+        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
+    )
+    engine.run()
+    for fold in range(engine.dataset_splits.num_folds):
+        with engine.use_split("train", fold=fold):
+            train(model, model_case)
+            model.save()
+    with engine.use_split("trainval"):
+        train(model, model_case)
+        model.save()
+    with engine.use_split("test"):
+        assert_load_restores_model(model, model_case)
+    assert model.trained_on == expected_trained_on(
+        engine, ("train", 0), ("train", 1), ("trainval", None)
+    )
+
+
+@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
+def test_continued_training_from_a_loaded_model(setup_engine, model_case: ModelCase):
+    engine, model = setup_engine(
+        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
+    )
+    engine.run()
+    with engine.use_split("train", fold=0):
+        train(model, model_case)
+        model.save()
+    # nothing trained in memory: the weights to continue from come from the saved file
+    model.reset()
+    with engine.use_split("train", fold=1):
+        model.load(split=("train", 0))
+        assert model.trained_on == expected_trained_on(engine, ("train", 0))
+        train(model, model_case)
+        model.save()
+    assert model.trained_on == expected_trained_on(engine, ("train", 0), ("train", 1))
+
+
+def test_continued_training_on_the_same_split_adds_no_entry(
+    setup_engine, model_case: ModelCase
+):
+    engine, model = setup_engine(
+        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
+    )
+    engine.run()
+    with engine.use_split("train", fold=0):
+        train(model, model_case)
+        model.save()
+        train(model, model_case)
+        model.save()
+    assert model.trained_on == expected_trained_on(engine, ("train", 0))
+
+
+@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
+def test_continued_training_warns_in_sample_on_earlier_folds(
+    setup_engine, model_case: ModelCase
+):
+    engine, model = setup_engine(
+        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
+    )
+    engine.run()
+    for fold in range(engine.dataset_splits.num_folds):
+        with engine.use_split("train", fold=fold):
+            train(model, model_case)
+            model.save()
+    # expanding windows: fold 1's train covers fold 0's val, which the model has now seen
+    with pytest.warns(InSampleWarning), engine.use_split("val", fold=0):
+        pass
