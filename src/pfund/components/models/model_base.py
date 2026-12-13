@@ -254,6 +254,27 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
             artifact_path = None if self._load_path is True else self._load_path
             self.load(artifact_path=artifact_path)
 
+    def _assert_loaded(self) -> None:
+        """Raises if the model's weights didn't come from a saved model, i.e. neither load() nor save() ran.
+
+        pfund only calls predict() on loaded weights: an untrained model gives signals without any error,
+        e.g. added with load=False and model.load() forgotten. Trained but unsaved weights count as not loaded.
+
+        Raises:
+            RuntimeError: the model hasn't been loaded.
+        """
+        if self._last_weights_sha256 is None:
+            raise RuntimeError(
+                f"'{self.name}' has not been loaded, pfund won't call its predict() on untrained weights: "
+                + "call model.load() (needed when it was added with load=False), or save() it after training"
+            )
+
+    @override
+    def start(self) -> None:
+        # once before the first bar: a raise inside the per-bar forward() is only logged, trading would go on
+        self._assert_loaded()
+        super().start()
+
     @override
     def _materialize(self):
         self._auto_load()

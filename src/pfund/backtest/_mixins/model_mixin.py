@@ -15,7 +15,7 @@ from pathlib import Path
 
 from pfund.backtest._mixins.backtest_mixin import BacktestMixin
 from pfund.backtest.cv.dataset_splits import TrainedOn
-from pfund.enums import ArtifactType
+from pfund.enums import ArtifactType, BacktestMode
 from pfund.errors import InSampleWarning
 
 
@@ -31,6 +31,22 @@ class BacktestModelMixin(BacktestMixin):
         if not self._is_backtestee:
             cast("BaseModel", self)._auto_load()
         super()._materialize()
+
+    def _assert_loaded(self) -> None:
+        # event-driven: a child whose signals are reused never calls predict(), see BacktestMixin.step()
+        # NOTE: not in vectorized, reuse_signals (default True) is event-driven only, there predict() runs in every recompute
+        is_signals_reused = (
+            self.backtest_mode == BacktestMode.EVENT_DRIVEN
+            and self._reuse_child_component_signals
+        )
+        if not is_signals_reused:
+            cast("BaseModel", super())._assert_loaded()
+
+    @override
+    def _compute_signals_on_the_fly(self, reason: str):
+        # before predict() runs on untrained weights and its signals are saved
+        cast("BaseModel", self)._assert_loaded()
+        super()._compute_signals_on_the_fly(reason=reason)
 
     @override
     def update_df(self, data: Prediction) -> None:  # ty: ignore[incompatible-method-override]
