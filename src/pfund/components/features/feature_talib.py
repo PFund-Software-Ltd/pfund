@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from collections.abc import Callable
 
@@ -16,6 +16,9 @@ from pfund.components.features.feature_base import BaseFeature
 
 
 class Indicator(BaseFeature):
+    # TA-Lib runs per (product, resolution) group, so only long form is supported
+    DEFAULT_DF_FORM: ClassVar[Literal["wide", "long"]] = "long"
+
     def __init__(
         self,
         indicator: TALibFunction | Callable[..., Any],

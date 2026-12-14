@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast
 
 if TYPE_CHECKING:
     from pfund_blocks.datas import BarData, BaseData, MarketData, QuoteData, TickData
@@ -40,6 +40,9 @@ from pfund.utils.decorators import ray_method
 
 
 class ComponentBaseMixin:
+    # df_form used when add_*() is called without one, components that only support one form override it
+    DEFAULT_DF_FORM: ClassVar[Literal["wide", "long"]] = "wide"
+
     # NOTE: not ClassVar, class-level values are only read-only defaults,
     # __mixin_post_init__ gives each instance its own merged copy (see _merge_class_dicts),
     # and load_config()/load_params() only update that copy

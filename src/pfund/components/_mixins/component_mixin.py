@@ -202,7 +202,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         """Adds a model component to the current component.
         A model component is a model or feature.
         Args:
-            df_form: DataFrame layout used by this component. Defaults to "wide"
+            df_form: DataFrame layout used by this component. Defaults to the component's
+                DEFAULT_DF_FORM ("wide" unless the component declares otherwise)
                 when hydrating a new component; inherits the existing value when
                 re-adding an already-added component.
             ray_kwargs: kwargs for ray actor, e.g. num_cpus
@@ -300,7 +301,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
 
         if not is_proxy and not is_hydrated_local:
             resolved_df_form: Literal["wide", "long"] = (
-                "wide" if df_form is None else df_form
+                component.DEFAULT_DF_FORM if df_form is None else df_form
             )
             resolved_load: bool | str | Path = True if load is None else load
             if ray_kwargs:
@@ -451,7 +452,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             resolution: Resolution at which the model runs. Inherits this
                 component's resolution when omitted.
             name: Optional name for the model.
-            df_form: DataFrame layout used by the model. Defaults to "wide" for
+            df_form: DataFrame layout used by the model. Defaults to the model's
+                DEFAULT_DF_FORM ("wide" unless the model declares otherwise) for
                 a new model, or inherits the existing value when re-adding a shared model.
             load: Whether to auto-load saved weights during build (True), skip
                 auto-loading (False), or load from an explicit artifact_path.
@@ -546,8 +548,9 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             resolution: Resolution at which the feature runs. Inherits this
                 component's resolution when omitted.
             name: Optional name for the feature.
-            df_form: DataFrame layout used by the feature. Defaults to "wide" for
-                a new feature, or inherits the existing value when re-adding a shared feature.
+            df_form: DataFrame layout used by the feature. Defaults to the feature's
+                DEFAULT_DF_FORM ("wide" unless the feature declares otherwise, e.g. "long"
+                for TA-Lib indicators) for a new feature, or inherits the existing value when re-adding a shared feature.
             ray_actor_options: Options passed to the Ray actor.
             ray_kwargs: Ray actor constructor arguments. Providing these runs the
                 feature remotely.
