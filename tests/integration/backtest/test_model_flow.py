@@ -356,30 +356,3 @@ def test_load_after_retraining_on_the_current_data_range(
     assert model.trained_on == [
         TrainedOn.from_dataset_splits(engine.dataset_splits, "trainval")
     ]
-
-
-class _Strategy(pf.Strategy):
-    def trade(self, X: Any) -> list[Any]:
-        return []
-
-
-def test_auto_load_of_a_model_saved_under_another_data_range_raises(
-    setup_engine, fake_data_config: pf.DataConfig, model_case: ModelCase
-):
-    # no dataset split: 100% train, the train split is in use at build, so the child model is auto-loaded from it
-    engine, model = setup_engine(data_range=D1)
-    engine.run()
-    train(model, model_case)
-    model.save()
-    _new_session()
-
-    engine = pf.BacktestEngine(mode="vectorized", data_range=D2)
-    strategy = engine.add_strategy(_Strategy(), "1m")
-    strategy.add_account(pf.SimulatedAccount("bybit", balances={"USDT": 10_000}))
-    strategy.add_data(
-        "bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config
-    )
-    child = strategy.add_model(model_case.make(), "1m", load=True)
-    child.add_data("bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config)
-    with pytest.raises(RuntimeError, match="is stale"):
-        engine.run()

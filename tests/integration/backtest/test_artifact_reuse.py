@@ -1,9 +1,12 @@
 """Tests whether a later backtest reuses, recomputes or refuses the artifacts saved by an earlier one.
 
-A model backtest saves the model and its trading df in default_run, which keeps them across backtests.
+A model backtest saves the model and its trading df in default_run, which keeps them across backtests,
+one of each per split: a later save, e.g. on another data range, replaces them.
 A later strategy backtest using the model must find it, and reuse its trading df only if the df's stamps
 (setup, code, data range, the model that predicted it) still match; else it recomputes the df,
 or raises if there's nothing valid to recompute it from.
+The model auto-loaded (load=True) must have been trained on the strategy's data range, else it raises:
+a model of another range is only used when its file is given (load=<artifact_path>).
 """
 
 from __future__ import annotations
@@ -146,6 +149,21 @@ def test_strategy_backtest_on_another_range_with_the_model_file_given_recomputes
     assert "data range" in recompute_spy.call_args.kwargs["reason"]
     # the recomputed trading df is saved stamped with the new range, so a rerun on it reuses it
     model.load_df()
+
+
+def test_strategy_backtest_on_another_range_refuses_to_auto_load_the_model(
+    fake_data_config: pf.DataConfig, recompute_spy: Any
+):
+    trained_model, _ = _run_model_backtest(fake_data_config)
+    saved_model_sha256 = _saved_model_sha256(trained_model)
+
+    # the split dir doesn't name the data range: the model in it was trained on MODEL_RANGE, not OTHER_RANGE
+    with pytest.raises(RuntimeError, match="is stale"):
+        _run_strategy_backtest(fake_data_config, OTHER_RANGE)
+
+    # refused before any signal was computed, and the model file is left as is
+    recompute_spy.assert_not_called()
+    assert _saved_model_sha256(trained_model) == saved_model_sha256
 
 
 def test_missing_model_names_the_run_and_split_it_looked_in(
@@ -592,7 +610,7 @@ def test_split_strategy_loads_a_cross_validation_fold(
     _add_data(model, fake_data_config)
     engine.run()
     for fold in range(engine.dataset_splits.num_folds):
-        model.model = LinearRegression()
+        model.reset()
         with engine.use_split("train", fold=fold):
             _train(model)
             model.save()
