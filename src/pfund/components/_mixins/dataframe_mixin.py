@@ -368,7 +368,7 @@ class DataFrameMixin(ComponentBaseMixin):
             children_signals = [
                 (
                     child,
-                    nw.from_native(child.get_df(kind="signals", window_size=None)),
+                    nw.from_native(child.store.get_df(kind="signals", window_size=None)),
                 )
                 for child in self.components
             ]
@@ -415,7 +415,7 @@ class DataFrameMixin(ComponentBaseMixin):
 
         for child in self.components:
             child_signals = nw.from_native(
-                child.get_df(kind="signals", window_size=None)
+                child.store.get_df(kind="signals", window_size=None)
             )
             alignment_mode = (
                 "exact" if child.resolution.is_strict_equal(self.resolution) else "asof"

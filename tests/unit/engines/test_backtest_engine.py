@@ -1033,7 +1033,9 @@ class TestUseSplit:
         split_engine.use_split("test")
         split_engine.clear_split()
 
-        assert split_model.df.get_column("x").to_list() == list(range(10))
+        assert split_model._get_trading_df().get_column("x").to_list() == list(
+            range(10)
+        )
         assert split_engine.context._active_split is None
         with pytest.raises(RuntimeError, match="needs a dataset split"):
             _x_values(split_model)
@@ -1043,7 +1045,9 @@ class TestUseSplit:
     ):
         split_engine.clear_split()
 
-        assert split_model.df.get_column("x").to_list() == list(range(10))
+        assert split_model._get_trading_df().get_column("x").to_list() == list(
+            range(10)
+        )
 
     def test_switching_splits_maps_on_the_whole_range(
         self, split_engine: BacktestEngine, split_model: Any
@@ -1070,7 +1074,9 @@ class TestUseSplit:
         with pytest.raises(IndexError, match="fold must be in"):
             split_engine.use_split("val", fold=9)
 
-        assert split_model.df.get_column("x").to_list() == list(range(10))
+        assert split_model._get_trading_df().get_column("x").to_list() == list(
+            range(10)
+        )
         assert split_engine.context._active_split is None
 
     def test_context_manager_clears_on_exit(
@@ -1079,7 +1085,9 @@ class TestUseSplit:
         with split_engine.use_split("train"):
             assert _x_values(split_model) == list(range(7))
 
-        assert split_model.df.get_column("x").to_list() == list(range(10))
+        assert split_model._get_trading_df().get_column("x").to_list() == list(
+            range(10)
+        )
         assert split_engine.context._active_split is None
 
     def test_context_manager_clears_on_error(
@@ -1088,8 +1096,59 @@ class TestUseSplit:
         with pytest.raises(RuntimeError, match="boom"), split_engine.use_split("train"):
             raise RuntimeError("boom")
 
-        assert split_model.df.get_column("x").to_list() == list(range(10))
+        assert split_model._get_trading_df().get_column("x").to_list() == list(
+            range(10)
+        )
         assert split_engine.context._active_split is None
+
+    @pytest.mark.parametrize("prop", ["X", "df", "signals_df", "data_df", "full_df"])
+    def test_all_dfs_require_use_split_after_build(
+        self, split_model: Any, prop: str
+    ):
+        with pytest.raises(
+            RuntimeError, match=rf"model\.{prop} needs a dataset split"
+        ):
+            getattr(split_model, prop)
+
+    def test_load_df_requires_use_split_after_build(self, split_model: Any):
+        with pytest.raises(
+            RuntimeError, match=r"model\.load_df\(\) needs a dataset split"
+        ):
+            split_model.load_df()
+
+    def test_data_df_and_full_df_are_sliced_to_active_split(
+        self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
+    ):
+        market_df = pl.DataFrame(
+            {
+                "date": SPLIT_DATES,
+                "product": ["BYBIT_BTCUSDT"] * 10,
+                "resolution": ["1_DAY"] * 10,
+                "close": [100.0 + i for i in range(10)],
+            }
+        )
+        split_model.market_data_store._df = market_df
+        mocker.patch.object(
+            split_model.market_data_store, "get_datas", return_value=[object()]
+        )
+
+        with split_engine.use_split("train"):
+            assert split_model.df.get_column("x").to_list() == list(range(7))
+            assert split_model.df.get_column("x").shift(-1)[-1] is None
+            assert split_model.data_df.get_column("close").to_list() == [
+                100.0 + i for i in range(7)
+            ]
+            assert split_model.get_df(kind="data", window_size=2).get_column(
+                "close"
+            ).to_list() == [105.0, 106.0]
+            assert split_model.full_df.get_column("date").to_list() == SPLIT_DATES[:7]
+            assert split_model.get_df(kind="full", window_size=2).get_column(
+                "date"
+            ).to_list() == SPLIT_DATES[5:7]
+
+        with split_engine.use_split("val"):
+            assert split_model.data_df.get_column("close").to_list() == [107.0, 108.0]
+            assert split_model.full_df.get_column("date").to_list() == SPLIT_DATES[7:9]
 
 
 class TestApplySplit:

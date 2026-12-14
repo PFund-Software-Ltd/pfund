@@ -36,6 +36,14 @@ from pfund.enums import ArtifactType, BacktestMode
 from pfund.errors import StaleArtifactError
 from pfund.signals import Signals
 
+_DF_PROP_NAMES: dict[str, str] = {
+    "data": "data_df",
+    "features": "X",
+    "signals": "signals_df",
+    "trading": "df",
+    "full": "full_df",
+}
+
 
 class BacktestDataFrame(ProductBacktestMixin, PortfolioBacktestMixin, pl.DataFrame):
     """Annotation-only type: at runtime the df is a plain native DataFrame
@@ -175,18 +183,32 @@ class BacktestMixin(ComponentMixin):
         data_category: DataCategory | str | None = DataCategory.MARKET_DATA,
         window_size: int | None = None,
     ) -> pl.DataFrame:
-        """Raises on reading X (the features) after build with no split in use, see engine.use_split().
+        """Reads one of this component's dataframes, enforcing the active dataset split after build.
 
-        X is what a model is fit and predicted on, so reading it over the whole range would silently
-        include the val and test rows. Every other kind (e.g. model.df) stays readable over the whole range,
-        e.g. to build a target y before use_split(). During build, X is read over the whole range,
-        since child components compute their signals there before any split can be chosen.
+        Once built under a multi-part ``dataset_splits`` (one with val or test), every df kind requires
+        ``engine.use_split()`` so val/test rows cannot leak into feature or target engineering (e.g. via
+        ``model.df["close"].shift(-1)``). Inside ``use_split()``, every kind — including ``data_df`` and
+        ``full_df`` — is sliced to the active split. During build, dfs remain readable over the whole range.
         """
-        is_getting_X_after_built = kind == "features" and self._is_built
-        if is_getting_X_after_built and self.context._active_split is None:
+        if self._is_built and self.context._active_split is None:
+            prop = _DF_PROP_NAMES.get(kind, f"get_df(kind={kind!r})")
             raise RuntimeError(
-                f"{self.name}.X needs a dataset split, call engine.use_split() first"
+                f"{self.name}.{prop} needs a dataset split, call engine.use_split() first"
             )
+        if (
+            kind == "data"
+            and self._is_built
+            and not self.dataset_splits.is_training_set_only()
+        ):
+            from pfund.components.bar_dataframe import tail_bars
+
+            part, fold = self.context.active_split
+            df = super().get_df(
+                kind="data", data_category=data_category, window_size=None
+            )
+            rows = self.dataset_splits.row_indices(df, part, fold)
+            df = take_rows(df, rows)
+            return df if window_size is None else tail_bars(df, window_size)
         return super().get_df(
             kind=kind, data_category=data_category, window_size=window_size
         )
@@ -211,7 +233,7 @@ class BacktestMixin(ComponentMixin):
         """The trading df over the whole data range, whether or not use_split() has sliced it."""
         if self._unsplit_trading_df is not None:
             return self._unsplit_trading_df
-        return self.get_df(kind="trading")
+        return self.store.get_df(kind="trading")
 
     def _take_split[DataT: SplittableData](
         self, data: DataT, part: SplitPart, fold: FoldNum | None = None
@@ -229,11 +251,9 @@ class BacktestMixin(ComponentMixin):
 
         `data` needs no `date` column of its own: it only has to be row-aligned 1:1 with
         this component's trading df over the whole data range (same length and order),
-        e.g. a target y, class labels or sample weights built from model.df before use_split().
-
-            y = model.df.get_column(close).shift(-1) / model.df.get_column(close) - 1.0
-            with engine.use_split("train"):
-                model.fit(model.X, model.apply_split(y))
+        e.g. external class labels or sample weights loaded outside pfund.
+        For targets derived from this component's own bars (e.g. ``.shift(-1)``), compute them from
+        ``model.X`` or ``model.df`` inside ``engine.use_split()`` instead so they cannot cross split boundaries.
 
         Args:
             data: a DataFrame, Series, or ndarray row-aligned 1:1 with this component's whole trading df.
@@ -477,6 +497,18 @@ class BacktestMixin(ComponentMixin):
         signals_df = pl.DataFrame(data)
         trading_df = pl.concat([self.X, signals_df], how="horizontal")
         self.store.set_df(trading_df)
+
+    @override
+    def load_df(self) -> pl.LazyFrame:
+        """Reads back the saved trading df artifact, see DataFrameMixin.load_df()."""
+        is_loading_without_split_after_built = (
+            self._is_built and self.context._active_split is None
+        )
+        if is_loading_without_split_after_built:
+            raise RuntimeError(
+                f"{self.name}.load_df() needs a dataset split, call it inside engine.use_split()"
+            )
+        return super().load_df()
 
     @override
     def save_df(self) -> None:

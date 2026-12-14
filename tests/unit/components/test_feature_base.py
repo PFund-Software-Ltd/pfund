@@ -64,6 +64,15 @@ class TestValidation:
         with pytest.raises(ValueError, match="returned a scalar"):
             feature.to_signals({"a": 1.0})  # ty: ignore[invalid-argument-type]
 
+    @pytest.mark.parametrize(
+        "value",
+        [np.ones((3, 2)), pl.DataFrame({"x": [1.0, 2.0], "y": [3.0, 4.0]})],
+        ids=["ndarray_2d", "polars_df"],
+    )
+    def test_multi_dim_value_is_rejected(self, feature: MyFeature, value: Any):
+        with pytest.raises(ValueError, match="returned a 2D value"):
+            feature.to_signals(value)
+
 
 class TestValueConversion:
     @pytest.mark.parametrize(

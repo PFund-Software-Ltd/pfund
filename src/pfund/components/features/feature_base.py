@@ -85,5 +85,10 @@ class BaseFeature(ComponentMixin, ABC, metaclass=MetaFeature):
                     f"{self.name} transform() returned a scalar for '{col}'; "
                     + "expected one value per row"
                 )
+            if value.ndim > 1:
+                raise ValueError(
+                    f"{self.name} transform() returned a {value.ndim}D value for '{col}'; "
+                    + "expected one value per row, return a dict of columns for multiple outputs"
+                )
             signals[col] = value
         return signals

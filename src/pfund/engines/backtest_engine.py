@@ -338,18 +338,23 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         return feature
 
     def use_split(self, part: SplitPart, fold: FoldNum | None = None) -> _SplitScope:
-        """Sets the trading df of every component to its rows in one split part, so X (its features) holds that split.
+        """Scopes every component's dataframes (``X``, ``df``, ``signals_df``, ``data_df``, ``full_df``) to one split part.
 
-        pfund's internal flow reads X (features df, backtest()), so it then works on that
-        split without passing X_train etc. around. Any other data row-aligned with X
-        (a target y, sample weights, ...) is split with the component's apply_split().
-        The split is recorded, so model.save() stamps what the model was trained on.
+        Once built under a multi-part ``dataset_splits`` (one with val or test), reading any component df
+        requires ``use_split()``, so val/test rows cannot leak into feature or target engineering (e.g.
+        ``model.df["close"].shift(-1)``). Backward-looking rolling features should be defined as a
+        ``BaseFeature`` (computed over the full range at build time so there are no warmup nulls inside
+        val/test). Any external data row-aligned with the whole range (e.g. labels or sample weights
+        loaded outside pfund) can be split with the component's ``apply_split()``.
+        The split is recorded, so ``model.save()`` stamps what the model was trained on.
 
         Use it as a context manager, so the split can't leak into the code after it:
 
             engine.run()
             with engine.use_split("train", fold=k):
-                model.fit(model.X, model.apply_split(y))
+                y = model.df.get_column(close).shift(-1) / model.df.get_column(close) - 1.0
+                mask = y.is_not_null()
+                model.fit(model.X.filter(mask), y.filter(mask))
                 model.save()
             with engine.use_split("val", fold=k):
                 model.predict(model.X)
