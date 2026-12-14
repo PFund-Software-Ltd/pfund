@@ -35,6 +35,9 @@ MODEL_RANGE = ("2026-07-01", "2026-07-05")
 OTHER_RANGE = ("2026-07-10", "2026-07-15")
 # overlaps MODEL_RANGE on 07-03..07-05
 OVERLAPPING_RANGE = ("2026-07-03", "2026-07-08")
+# the model file _run_model_backtest() saves (100% train): used on another range only when given explicitly,
+# load=True only loads a model trained on the current range, see BacktestModelMixin._load_from_slot()
+MODEL_PATH = "split=100_1d/train/model.joblib"
 # 8 daily grid bars: a holdout (721) needs enough days for its test set
 SPLIT_RANGE = ("2026-07-01", "2026-07-08")
 
@@ -129,14 +132,14 @@ def test_strategy_backtest_keeps_model_and_its_trading_df(
     recompute_spy.assert_not_called()
 
 
-def test_strategy_backtest_on_another_range_keeps_weights_and_recomputes_trading_df(
+def test_strategy_backtest_on_another_range_with_the_model_file_given_recomputes_trading_df(
     fake_data_config: pf.DataConfig, recompute_spy: Any
 ):
     trained_model, _ = _run_model_backtest(fake_data_config)
 
-    model = _run_strategy_backtest(fake_data_config, OTHER_RANGE)
+    model = _run_strategy_backtest(fake_data_config, OTHER_RANGE, load=MODEL_PATH)
 
-    # the weights carry no range check: they're loaded and predict as the trained model does
+    # the model file given is loaded and predicts as the trained model does
     assert_array_equal(model.predict(model.X), trained_model.predict(model.X))
     # the saved trading df was computed on the model backtest's range, so it's stale and recomputed
     recompute_spy.assert_called_once()
@@ -270,6 +273,8 @@ class StrategyRun:
     data_range: tuple[str, str]
     # None: reuses the model's saved trading df; else recomputes it for a reason matching this
     recompute_reason: str | None
+    # passed to add_model(), a model of another range must be given by its file
+    load: bool | str = True
 
 
 @dataclass(frozen=True)
@@ -302,7 +307,7 @@ FLOWS = [
         id="other_range_then_back",
         model_steps=["train", "save", "save_df"],
         strategy_runs=[
-            StrategyRun(OTHER_RANGE, "data range"),
+            StrategyRun(OTHER_RANGE, "data range", load=MODEL_PATH),
             StrategyRun(MODEL_RANGE, "data range"),
         ],
     ),
@@ -324,7 +329,7 @@ def test_flow(flow: Flow, fake_data_config: pf.DataConfig, recompute_spy: Any):
 
     for i, run in enumerate(flow.strategy_runs):
         recompute_spy.reset_mock()
-        model = _run_strategy_backtest(fake_data_config, run.data_range)
+        model = _run_strategy_backtest(fake_data_config, run.data_range, load=run.load)
 
         if run.recompute_reason is None:
             recompute_spy.assert_not_called()
@@ -409,6 +414,8 @@ def _run_holdout_model_backtest(data_config: pf.DataConfig) -> None:
         model.save()
     with engine.use_split("test"):
         _save_df(model)
+    # a refit from scratch, before use_split(), which checks the model in memory
+    model.reset()
     with engine.use_split("trainval"):
         _train(model)
         model.save()
@@ -608,7 +615,7 @@ def test_strategy_on_an_overlapping_range_warns_in_sample(
     _run_model_backtest(fake_data_config)
 
     with pytest.warns(InSampleWarning, match="'train' set"):
-        _run_strategy_backtest(fake_data_config, OVERLAPPING_RANGE)
+        _run_strategy_backtest(fake_data_config, OVERLAPPING_RANGE, load=MODEL_PATH)
 
     _assert_recomputed(recompute_spy, "data range")
 

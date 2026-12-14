@@ -29,13 +29,12 @@ import pfund as pf
 from pfund.backtest._mixins.backtest_mixin import BacktestMixin
 from pfund.backtest._mixins.feature_mixin import BacktestFeatureMixin
 from pfund.backtest._mixins.model_mixin import BacktestModelMixin
-from pfund.backtest.cv.dataset_splits import TrainedOn
 from pfund.backtest._mixins.strategy_mixin import (
     BacktestStrategyMixin,
     _split_df_into_time_chunks,
     _without_dfs,
 )
-from pfund.backtest.cv.dataset_splits import DatasetSplits
+from pfund.backtest.cv.dataset_splits import DatasetSplits, TrainedOn
 from pfund.components._mixins.component_mixin import ComponentMixin
 from pfund.components._mixins.dataframe_mixin import DataFrameMixin
 from pfund.components.actor_proxy import ActorProxy
@@ -1354,22 +1353,27 @@ class TestTrainedOnProperty:
             ((JAN[0], JAN[7]),)
         ]
 
-    def test_sequential_in_memory_saves_preserve_history(
+    def test_retrained_on_another_split_raises_without_mtflow_run(
         self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
     ):
         from pfund.errors import InSampleWarning
 
-        encode = mocker.patch.object(split_model, "_encode", side_effect=[b"v1", b"v2"])
-        mocker.patch.object(split_model._feed, "save_artifact")
+        # v2: the weights changed after the train save, i.e. trained again under trainval
+        mocker.patch.object(split_model, "_encode", side_effect=[b"v1", b"v2"])
+        save_artifact = mocker.patch.object(split_model._feed, "save_artifact")
 
         with split_engine.use_split("train"):
             split_model.save()
-        with pytest.warns(InSampleWarning):
-            with split_engine.use_split("trainval"):
-                split_model.save()
+        with (
+            pytest.warns(InSampleWarning),
+            split_engine.use_split("trainval"),
+            pytest.raises(RuntimeError, match=r"reset\(\)"),
+        ):
+            split_model.save()
 
-        assert [entry.part for entry in split_model.trained_on] == ["train", "trainval"]
-        assert encode.call_count == 2
+        # nothing written for trainval, trained_on is still the train save's
+        save_artifact.assert_called_once()
+        assert [entry.part for entry in split_model.trained_on] == ["train"]
 
     def test_unchanged_weights_keeps_trained_on_and_still_rejects_test(
         self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
@@ -1382,9 +1386,8 @@ class TestTrainedOnProperty:
         with split_engine.use_split("train"):
             split_model.save()
         # weights unchanged under trainval: keeps original trained_on
-        with pytest.warns(InSampleWarning):
-            with split_engine.use_split("trainval"):
-                split_model.save()
+        with pytest.warns(InSampleWarning), split_engine.use_split("trainval"):
+            split_model.save()
         assert [entry.part for entry in split_model.trained_on] == ["train"]
         # weights unchanged under test: still rejected
         with (
@@ -1420,9 +1423,11 @@ class TestWarnIfInSample:
             split_model.save()
 
         # no load() was called; trainval overlaps train
-        with pytest.warns(InSampleWarning, match="'trainval' set:"):
-            with split_engine.use_split("trainval"):
-                pass
+        with (
+            pytest.warns(InSampleWarning, match="'trainval' set:"),
+            split_engine.use_split("trainval"),
+        ):
+            pass
 
     def test_holdout_warning_omits_fold_zero(
         self, split_engine: BacktestEngine, split_model: Any, mocker: MockerFixture
@@ -1436,9 +1441,11 @@ class TestWarnIfInSample:
         with split_engine.use_split("trainval"):
             split_model.save()
 
-        with pytest.warns(InSampleWarning) as record:
-            with split_engine.use_split("train"):
-                pass
+        with (
+            pytest.warns(InSampleWarning) as record,
+            split_engine.use_split("train"),
+        ):
+            pass
 
         message = str(record[0].message)
         assert "'train' set:" in message
@@ -1522,7 +1529,7 @@ class TestBacktestModelAutoLoad:
             child, "load", side_effect=FileNotFoundError("/missing/model.joblib")
         )
 
-        with pytest.raises(FileNotFoundError, match="/missing/model.joblib"):
+        with pytest.raises(FileNotFoundError, match=r"/missing/model\.joblib"):
             child._materialize()
 
 

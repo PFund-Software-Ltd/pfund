@@ -410,11 +410,16 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         data, metadata = self._feed.load_artifact(
             self, ArtifactType.model, artifact_path=artifact_path, include_metadata=True
         )
+        self._restore_saved_model(data, cast("ModelArtifactMetadata | None", metadata))
+
+    def _restore_saved_model(
+        self, data: Any, metadata: ModelArtifactMetadata | None
+    ) -> None:
+        """Puts the saved model read by load() in place: its weights and what it was trained on."""
         if not isinstance(data, bytes):
             raise TypeError(
                 f"saved model for '{self.name}' returned {type(data).__name__}, expected bytes"
             )
-        metadata = cast("ModelArtifactMetadata | None", metadata)
         # warn only: the trained weights are still valid data, the user decides whether to retrain
         if reason := self._get_stale_reason(metadata):
             self.logger.warning(

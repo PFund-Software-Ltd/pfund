@@ -70,13 +70,17 @@ class BacktestModelMixin(BacktestMixin):
     ) -> None:
         """Loads the saved model, see BaseModel.load(), and warns if the split in use overlaps what it was trained on.
 
-        Without artifact_path or split, loads the model trained for the split in use, see _find_trained_model().
+        Without artifact_path or split, loads the model trained for the split in use, see _find_trained_split().
+        A model picked by split, or for the split in use, must have been trained on exactly that split
+        of the current data setup, see _load_from_slot().
 
         Args:
             artifact_path: the model file to load, see BaseModel.load().
             split: the split the model was saved under, of the current data setup, instead of its artifact_path,
                 e.g. "trainval", ("train", 2), or "train" under holdout (fold 0).
         """
+        # the split dir pfund picks the model from, None for an explicit artifact_path
+        slot: tuple[SplitPart, FoldNum | None] | None = None
         if split is not None:
             if artifact_path is not None:
                 raise ValueError("pass only one of artifact_path and split")
@@ -95,7 +99,8 @@ class BacktestModelMixin(BacktestMixin):
                     "no fold" if part == "trainval" else f"a fold in 0..{num_folds - 1}"
                 )
                 raise ValueError(f"{part!r} takes {expected}, got split={split!r}")
-            artifact_path = self._get_model_path((part, fold))
+            slot = (part, fold)
+            artifact_path = self._get_model_path(slot)
         is_loading_without_split = (
             artifact_path is None and self.context._active_split is None
         )
@@ -118,8 +123,13 @@ class BacktestModelMixin(BacktestMixin):
                 + "or pass model.load(split=...) or model.load(artifact_path=...)"
             )
         if artifact_path is None:
-            artifact_path = self._find_trained_model(self.context.active_split)
-        cast("BaseModel", super()).load(artifact_path)
+            slot = self._find_trained_split(self.context.active_split)
+            artifact_path = self._get_model_path(slot)
+        if slot is None:
+            # an explicit artifact_path is the user's choice, e.g. a model trained on another data range
+            cast("BaseModel", super()).load(artifact_path)
+        else:
+            self._load_from_slot(slot, artifact_path)
         self._use_artifact(ArtifactType.model, artifact_path)
         self._warn_if_in_sample(self.context._active_split)
 
@@ -130,8 +140,42 @@ class BacktestModelMixin(BacktestMixin):
         component_dir = current_path.parents[len(self._get_split_relative_path().parts)]
         return component_dir / self._get_split_relative_path(split) / current_path.name
 
-    def _find_trained_model(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
-        """The saved model to load under `split`, a model that never saw its rows unless it's a train set.
+    def _load_from_slot(
+        self, slot: tuple[SplitPart, FoldNum | None], artifact_path: str | Path
+    ) -> None:
+        """Loads the model saved under the split dir `slot`, if it was trained on exactly that split of the current data setup.
+
+        A split dir doesn't name the data range, e.g. split=721_1d/train holds the model of whichever range saved it last,
+        like the trading df's table, see DataFrameMixin.load_df(). Checked before its weights replace the model's.
+
+        Raises:
+            RuntimeError: the saved model was trained on something else, e.g. the same split of another data range.
+        """
+        model = cast("BaseModel", self)
+        data, metadata = self._feed.load_artifact(
+            model,
+            ArtifactType.model,
+            artifact_path=artifact_path,
+            include_metadata=True,
+        )
+        metadata = cast("ModelArtifactMetadata | None", metadata)
+        trained_on = list(metadata.trained_on) if metadata else []
+        part, fold = slot
+        # a model is only saved under train or trainval, see save()
+        assert part in ("train", "trainval"), f"no model is saved under {part!r}"
+        expected = [TrainedOn.from_dataset_splits(self.dataset_splits, part, fold)]
+        if trained_on != expected:
+            raise RuntimeError(
+                f"'{self.name}' saved model at {artifact_path} is stale: it was trained on {trained_on}, "
+                + f"not on {expected[0]} of the current data setup, e.g. it was saved under another data range; "
+                + "retrain and save() it, or pass model.load(artifact_path=...) to use it anyway"
+            )
+        model._restore_saved_model(data, metadata)
+
+    def _find_trained_split(
+        self, split: tuple[SplitPart, FoldNum | None]
+    ) -> tuple[SplitPart, FoldNum | None]:
+        """The split dir of the saved model to load under `split`, a model that never saw its rows unless it's a train set.
 
         A model is only saved under train or trainval (see save()), so pfund checks those splits' dirs:
         - test: trainval, otherwise train under holdout (both out-of-sample, trainval is the refit)
@@ -152,8 +196,8 @@ class BacktestModelMixin(BacktestMixin):
         else:
             loadable_splits = [split]
         for loadable_split in loadable_splits:
-            if (model_path := self._get_model_path(loadable_split)).exists():
-                return model_path
+            if self._get_model_path(loadable_split).exists():
+                return loadable_split
 
         def _format(split: tuple[SplitPart, FoldNum | None]) -> str:
             part, fold = split
@@ -250,8 +294,8 @@ class BacktestModelMixin(BacktestMixin):
     def save(self) -> None:
         """Persists the trained model, stamped with what it was trained on, see _resolve_trained_on_for_save().
 
-        A loaded or previously saved model trained again (incremental training) is stamped with its
-        trained_on followed by the current split, unless it's already the last, e.g. resumed from a checkpoint.
+        A loaded or previously saved model trained again on the same split, e.g. resumed from a checkpoint,
+        keeps its trained_on. Trained again on another split (incremental training) raises without an mtflow run.
         Saved with its weights unchanged, e.g. under another data selection,
         it keeps its trained_on: it wasn't trained on the current split.
         """
@@ -285,7 +329,9 @@ class BacktestModelMixin(BacktestMixin):
         With 100% train (the default), the train set is in use without use_split().
 
         Raises:
-            RuntimeError: no split is in use.
+            RuntimeError: no split is in use; or, without an mtflow run, the model was trained on another split
+                before this one, e.g. trained on fold 0 then on fold 1 without reset(), or loaded and trained
+                on another data range: a saved model must be trained on its split only.
             ValueError: the split in use is the val or test set.
         """
         part, fold = self.active_split
@@ -305,8 +351,22 @@ class BacktestModelMixin(BacktestMixin):
         if is_untrained_since_last:
             return trained_on
         current = TrainedOn.from_dataset_splits(self.dataset_splits, part, fold)
-        is_same_as_last = bool(trained_on) and trained_on[-1] == current
-        return trained_on if is_same_as_last else [*trained_on, current]
+        if not trained_on:
+            return [current]
+        if trained_on[-1] == current:
+            return trained_on
+        # TODO(mtflow): incremental training is only allowed across mtflow runs: a model loaded from another run
+        # by artifact_path and trained on this run's split. Model trained on another split of the same run should raise too.
+        is_default_run = self.context.mtflow_run is None
+        if is_default_run:
+            raise RuntimeError(
+                f"cannot save '{self.name}' trained on {part!r}"
+                + (f" (fold {fold})" if fold is not None else "")
+                + f" on top of what it was already trained on ({trained_on[-1]}): "
+                + "without an mtflow run, a saved model is trained on its split only, "
+                + f"call {self.name}.reset() before training it from scratch"
+            )
+        return [*trained_on, current]
 
     def load_checkpoint(
         self,

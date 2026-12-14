@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -21,7 +21,12 @@ from sklearn.linear_model import LinearRegression
 import pfund as pf
 from pfund.backtest.cv.dataset_splits import TrainedOn
 from pfund.components.bar_dataframe import KEY_COLS
-from pfund.errors import InSampleWarning
+from pfund.engines.backtest_engine import BacktestEngine
+
+# 8 daily grid bars each: enough for a holdout (721) to have a test set
+D1 = ("2026-07-01", "2026-07-08")
+# after D1, no overlap: a model of D1 is never in-sample on it
+D2 = ("2026-07-09", "2026-07-16")
 
 
 @dataclass(frozen=True)
@@ -64,10 +69,10 @@ def model_case(request: pytest.FixtureRequest) -> ModelCase:
 def setup_engine(fake_data_config: pf.DataConfig, model_case: ModelCase):
     """Builds an engine with one linear regression model on fake 1m BTC_USDT_PERP data, not run yet."""
 
-    def _setup_engine(dataset_splits=None):
+    def _setup_engine(dataset_splits=None, data_range=D1):
         engine = pf.BacktestEngine(
             mode="vectorized",
-            data_range=("2026-07-01", "2026-07-08"),
+            data_range=data_range,
             dataset_splits=dataset_splits,
         )
         model = engine.add_model(model_case.make(), "1m")
@@ -82,14 +87,21 @@ def setup_engine(fake_data_config: pf.DataConfig, model_case: ModelCase):
     return _setup_engine
 
 
-def train(model, model_case: ModelCase) -> None:
-    """Fits the model on its current X (the split in use) to predict the next bar's return."""
+def train(model, model_case: ModelCase, target_offset: float = 0.0) -> None:
+    """Fits the model on its current X (the split in use) to predict the next bar's return.
+
+    Args:
+        target_offset: added to the target, e.g. to train again into other weights;
+            other rows won't do, the fake data can give the same weights on any rows.
+    """
     # fit goes straight to the underlying model, so drop the bar keys like the model's predict() does
     features = model.X.drop([col for col in KEY_COLS if col in model.X.columns])
     close = features.get_column("FAKE_BTCUSDT:1_MINUTE:close")
     y = close.shift(-1) / close - 1  # next bar's return
     has_target = y.is_not_null()  # the last bar has no next bar
-    model_case.fit(model, features.filter(has_target), y.filter(has_target))
+    model_case.fit(
+        model, features.filter(has_target), y.filter(has_target) + target_offset
+    )
 
 
 def assert_load_restores_model(model, model_case: ModelCase):
@@ -178,7 +190,7 @@ def test_reset_starts_trained_on_afresh(setup_engine, model_case: ModelCase):
     with engine.use_split("train", fold=0):
         train(model, model_case)
         model.save()
-    # without reset(), the next save() assumes fold 1's training continued from fold 0's weights
+    # without reset(), fold 1's save() raises: a model saved without an mtflow run is trained on its split only
     model.reset()
     with engine.use_split("train", fold=1):
         train(model, model_case)
@@ -188,105 +200,186 @@ def test_reset_starts_trained_on_afresh(setup_engine, model_case: ModelCase):
     ]
 
 
-# --- continued training: without reset(), each save() on a new split adds it to trained_on ---
-# entering a train split that overlaps what the model was trained on warns (InSampleWarning) though
-# it's only trained there, ignored here; the warnings that matter are asserted with pytest.warns
+def _new_session() -> None:
+    """Another engine is created next, like a new script or notebook session."""
+    BacktestEngine._remove_singleton()
 
 
-def expected_trained_on(
-    engine, *splits: tuple[Literal["train", "trainval"], int | None]
-) -> list[TrainedOn]:
-    return [
-        TrainedOn.from_dataset_splits(engine.dataset_splits, part, fold)
-        for part, fold in splits
+def _save_trainval_on_d1(setup_engine, model_case: ModelCase) -> Any:
+    """Trains and saves the model under trainval of D1 (holdout), returns the model."""
+    engine, model = setup_engine(dataset_splits=721, data_range=D1)
+    engine.run()
+    with engine.use_split("trainval"):
+        train(model, model_case)
+        model.save()
+    _new_session()
+    return model
+
+
+# ---------- a model saved without an mtflow run is trained on its split only ----------
+@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
+def test_save_after_training_on_another_fold_raises(
+    setup_engine, model_case: ModelCase
+):
+    engine, model = setup_engine(
+        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
+    )
+    engine.run()
+    with engine.use_split("train", fold=0):
+        train(model, model_case)
+        model.save()
+    # no reset(): fold 1 is trained on top of fold 0's weights
+    with engine.use_split("train", fold=1):
+        train(model, model_case, target_offset=1.0)
+        with pytest.raises(RuntimeError, match=r"reset\(\)"):
+            model.save()
+    assert not model._get_model_path(("train", 1)).exists()
+    assert model.trained_on == [
+        TrainedOn.from_dataset_splits(engine.dataset_splits, "train", fold=0)
     ]
 
 
-@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
-def test_continued_training_under_holdout(setup_engine, model_case: ModelCase):
+def test_save_after_training_on_another_fold_raises_for_checkpoints(
+    setup_engine, model_case: ModelCase
+):
+    engine, model = setup_engine(
+        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
+    )
+    if not isinstance(model.model, nn.Module):
+        pytest.skip("only a pytorch model has checkpoints")
+    engine.run()
+    with engine.use_split("train", fold=0):
+        train(model, model_case)
+        model.save()
+    with engine.use_split("train", fold=1):
+        train(model, model_case, target_offset=1.0)
+        with pytest.raises(RuntimeError, match=r"reset\(\)"):
+            model.save_checkpoint({"epoch": 1}, step=1)
+
+
+def test_save_of_a_model_loaded_from_another_data_range_and_trained_raises(
+    setup_engine, model_case: ModelCase
+):
+    d1_model = _save_trainval_on_d1(setup_engine, model_case)
+    d1_path = d1_model._get_model_path(("trainval", None))
+    d1_bytes = d1_path.read_bytes()
+    engine, model = setup_engine(dataset_splits=721, data_range=D2)
+    engine.run()
+    with engine.use_split("trainval"):
+        model.load(artifact_path=d1_path)
+        train(model, model_case, target_offset=1.0)
+        with pytest.raises(RuntimeError, match=r"reset\(\)"):
+            model.save()
+    # D2's trainval split dir is D1's: nothing was written over D1's model
+    assert d1_path.read_bytes() == d1_bytes
+    assert model.trained_on == d1_model.trained_on
+
+
+def test_training_again_on_the_same_split_keeps_one_trained_on_entry(
+    setup_engine, model_case: ModelCase
+):
     engine, model = setup_engine(dataset_splits=721)
+    engine.run()
+    with engine.use_split("trainval"):
+        train(model, model_case)
+        model.save()
+        # e.g. more epochs on the same split
+        train(model, model_case, target_offset=1.0)
+        model.save()
+    assert model.trained_on == [
+        TrainedOn.from_dataset_splits(engine.dataset_splits, "trainval")
+    ]
+
+
+# ---------- the model pfund picks from a split dir must be trained on that split of the current data range ----------
+def test_load_of_a_model_saved_under_another_data_range_raises(
+    setup_engine, model_case: ModelCase
+):
+    _save_trainval_on_d1(setup_engine, model_case)
+    engine, model = setup_engine(dataset_splits=721, data_range=D2)
+    engine.run()
+    with engine.use_split("train"):
+        # trained in memory, not saved: D2's trainval slot still holds D1's model
+        train(model, model_case)
+    with engine.use_split("test"):
+        pred = model.predict(model.X)
+        # the trainval split dir is the same for D1 and D2, it holds D1's model
+        with pytest.raises(RuntimeError, match="is stale"):
+            model.load()
+        # checked before its weights replace the model's
+        assert_array_equal(model.predict(model.X), pred)
+    assert model.trained_on == []
+
+
+def test_load_split_of_a_model_saved_under_another_data_range_raises(
+    setup_engine, model_case: ModelCase
+):
+    _save_trainval_on_d1(setup_engine, model_case)
+    engine, model = setup_engine(dataset_splits=721, data_range=D2)
     engine.run()
     with engine.use_split("train"):
         train(model, model_case)
-        model.save()
-    assert model.trained_on == expected_trained_on(engine, ("train", 0))
-    with engine.use_split("trainval"):
-        train(model, model_case)
-        model.save()
     with engine.use_split("test"):
-        # loads the trainval model: its stamp carries the whole history, not only the last split
-        assert_load_restores_model(model, model_case)
-    assert model.trained_on == expected_trained_on(
-        engine, ("train", 0), ("trainval", None)
-    )
+        pred = model.predict(model.X)
+        with pytest.raises(RuntimeError, match="is stale"):
+            model.load(split="trainval")
+        assert_array_equal(model.predict(model.X), pred)
+    assert model.trained_on == []
 
 
-@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
-def test_continued_training_under_cross_validation(setup_engine, model_case: ModelCase):
-    engine, model = setup_engine(
-        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
-    )
-    engine.run()
-    for fold in range(engine.dataset_splits.num_folds):
-        with engine.use_split("train", fold=fold):
-            train(model, model_case)
-            model.save()
-    with engine.use_split("trainval"):
-        train(model, model_case)
-        model.save()
-    with engine.use_split("test"):
-        assert_load_restores_model(model, model_case)
-    assert model.trained_on == expected_trained_on(
-        engine, ("train", 0), ("train", 1), ("trainval", None)
-    )
-
-
-@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
-def test_continued_training_from_a_loaded_model(setup_engine, model_case: ModelCase):
-    engine, model = setup_engine(
-        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
-    )
-    engine.run()
-    with engine.use_split("train", fold=0):
-        train(model, model_case)
-        model.save()
-    # nothing trained in memory: the weights to continue from come from the saved file
-    model.reset()
-    with engine.use_split("train", fold=1):
-        model.load(split=("train", 0))
-        assert model.trained_on == expected_trained_on(engine, ("train", 0))
-        train(model, model_case)
-        model.save()
-    assert model.trained_on == expected_trained_on(engine, ("train", 0), ("train", 1))
-
-
-def test_continued_training_on_the_same_split_adds_no_entry(
+def test_load_artifact_path_of_another_data_range_skips_the_check(
     setup_engine, model_case: ModelCase
 ):
-    engine, model = setup_engine(
-        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
-    )
+    d1_model = _save_trainval_on_d1(setup_engine, model_case)
+    d1_path = d1_model._get_model_path(("trainval", None))
+    engine, model = setup_engine(dataset_splits=721, data_range=D2)
     engine.run()
-    with engine.use_split("train", fold=0):
-        train(model, model_case)
-        model.save()
-        train(model, model_case)
-        model.save()
-    assert model.trained_on == expected_trained_on(engine, ("train", 0))
+    with engine.use_split("test"):
+        # the user's choice: D1's model on D2's test set
+        model.load(artifact_path=d1_path)
+        assert_array_equal(model.predict(model.X), d1_model.predict(model.X))
+    assert model.trained_on == d1_model.trained_on
 
 
-@pytest.mark.filterwarnings("ignore::pfund.errors.InSampleWarning")
-def test_continued_training_warns_in_sample_on_earlier_folds(
+def test_load_after_retraining_on_the_current_data_range(
     setup_engine, model_case: ModelCase
 ):
-    engine, model = setup_engine(
-        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
-    )
+    _save_trainval_on_d1(setup_engine, model_case)
+    engine, model = setup_engine(dataset_splits=721, data_range=D2)
     engine.run()
-    for fold in range(engine.dataset_splits.num_folds):
-        with engine.use_split("train", fold=fold):
-            train(model, model_case)
-            model.save()
-    # expanding windows: fold 1's train covers fold 0's val, which the model has now seen
-    with pytest.warns(InSampleWarning), engine.use_split("val", fold=0):
-        pass
+    with engine.use_split("trainval"):
+        train(model, model_case)
+        # overwrites D1's model in the trainval split dir
+        model.save()
+    with engine.use_split("test"):
+        assert_load_restores_model(model, model_case)
+    assert model.trained_on == [
+        TrainedOn.from_dataset_splits(engine.dataset_splits, "trainval")
+    ]
+
+
+class _Strategy(pf.Strategy):
+    def trade(self, X: Any) -> list[Any]:
+        return []
+
+
+def test_auto_load_of_a_model_saved_under_another_data_range_raises(
+    setup_engine, fake_data_config: pf.DataConfig, model_case: ModelCase
+):
+    # no dataset split: 100% train, the train split is in use at build, so the child model is auto-loaded from it
+    engine, model = setup_engine(data_range=D1)
+    engine.run()
+    train(model, model_case)
+    model.save()
+    _new_session()
+
+    engine = pf.BacktestEngine(mode="vectorized", data_range=D2)
+    strategy = engine.add_strategy(_Strategy(), "1m")
+    strategy.add_account(pf.SimulatedAccount("bybit", balances={"USDT": 10_000}))
+    strategy.add_data(
+        "bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config
+    )
+    child = strategy.add_model(model_case.make(), "1m", load=True)
+    child.add_data("bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config)
+    with pytest.raises(RuntimeError, match="is stale"):
+        engine.run()
