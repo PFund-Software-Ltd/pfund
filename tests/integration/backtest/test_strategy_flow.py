@@ -32,6 +32,7 @@ import talib
 import torch
 import torch.nn as nn
 from numpy.testing import assert_allclose
+from polars.testing import assert_frame_equal, assert_series_equal
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LinearRegression
 from sklearn.pipeline import make_pipeline
@@ -92,6 +93,13 @@ class MomentumFeature(pf.Feature):
             ).to_series()
         close_col = next(c for c in X.columns if c.endswith(":close"))
         return (X[close_col] - X[close_col].shift(1)).fill_null(0.0).alias("momentum")
+
+
+class BarCloseFeature(pf.Feature):
+    """Echoes each bar's close (long form), a distinct value per bar, so a signal shifted by one bar is visible."""
+
+    def transform(self, X: pl.DataFrame) -> pl.Series:
+        return X["close"].alias("bar_close")
 
 
 class TorchLazyLinearNet(nn.Module):
@@ -282,6 +290,40 @@ def _train_model_with_feature(
             model.save()
     _new_session()
     return model, cols
+
+
+def _expected_asof_signal(
+    parent_X: pl.DataFrame,
+    parent_bar: datetime.timedelta,
+    child: Any,
+    child_bar: datetime.timedelta,
+    *,
+    available_shift: datetime.timedelta = datetime.timedelta(0),
+) -> pl.Series:
+    """The child's signal each parent row may see: from the child's latest bar closed by the parent bar's close.
+
+    Built independently of pfund's alignment code, from the child's own signals_df.
+    available_shift moves when each child bar becomes available, e.g. -child_bar = one bar of lookahead.
+    """
+    signals = child.signals_df
+    # a long child is matched per product, a wide child is broadcast to every product
+    by = ["product"] if "product" in signals.columns else []
+    child_df = (
+        signals.select(["date", *by, child.name])
+        .with_columns(_close=pl.col("date") + child_bar + available_shift)
+        .drop("date")
+        .sort("_close")
+    )
+    parent_df = (
+        parent_X.select(["date", *by])
+        .with_row_index("_row")
+        .with_columns(_close=pl.col("date") + parent_bar)
+        .sort("_close")
+    )
+    aligned = parent_df.join_asof(
+        child_df, on="_close", by=by or None, strategy="backward"
+    )
+    return aligned.sort("_row").get_column(child.name)
 
 
 def _assert_valid_product_backtest_df(df: pl.DataFrame) -> None:
@@ -868,8 +910,9 @@ def test_mixed_resolutions_coarser_children_no_lookahead(
     )
     _add_products(model_feat, ("BTC_USDT_PERP",), fake_data_config)
 
+    # echoes the 1h close: a distinct value per bar, so a signal shifted by one bar can't go unnoticed
     hourly_feat = strategy.add_feature(
-        MomentumFeature(),
+        BarCloseFeature(),
         "1h",
         name="hourly_feat",
         df_form="long",
@@ -878,24 +921,37 @@ def test_mixed_resolutions_coarser_children_no_lookahead(
 
     engine.run()
 
+    X = strategy.X
     # Every row in strategy.X stays at strategy's 1m spine resolution
-    assert strategy.X["resolution"].unique().to_list() == ["1_MINUTE"]
-    assert {"alpha_model", "hourly_feat"}.issubset(strategy.X.columns)
+    assert X["resolution"].unique().to_list() == ["1_MINUTE"]
+    assert {"alpha_model", "hourly_feat"}.issubset(X.columns)
 
-    # Zero-lookahead check: the very first 1m bar at 00:00 closes at 00:01,
-    # before the first 5m bar (closes at 00:05) or 1h bar (closes at 01:00) finishes!
-    first_row = strategy.X.head(1)
-    assert first_row["alpha_model"].item() is None
-    assert first_row["hourly_feat"].item() is None
+    # Landmarks: a 1m bar sees a child bar only once that bar has closed, i.e. by the 1m bar's own close.
+    # The 00:04 1m bar closes at 00:05 with the first 5m bar, the 00:59 one at 01:00 with the first 1h bar.
+    def row_at(hour: int, minute: int) -> pl.DataFrame:
+        return X.filter(pl.col("date") == datetime.datetime(2026, 7, 1, hour, minute))
 
-    # After 01:00 (when both 5m and 1h bars have closed), signals are populated
-    later_rows = strategy.X.filter(
-        pl.col("date") >= datetime.datetime(2026, 7, 1, 6, 0)
-    )
-    assert later_rows["alpha_model"].null_count() == 0
-    assert later_rows["hourly_feat"].null_count() == 0
+    assert row_at(0, 3)["alpha_model"].item() is None
+    assert row_at(0, 4)["alpha_model"].item() is not None
+    assert row_at(0, 58)["hourly_feat"].item() is None
+    # the first 1h bar's close is the close of its last 1m bar
+    assert row_at(0, 59)["hourly_feat"].item() == row_at(0, 59)["close"].item()
 
-    result = strategy.backtest(strategy.X)
+    # Every row: the child's signal from its latest bar closed by the row's close, no earlier, no later
+    one_minute = datetime.timedelta(minutes=1)
+    for child, child_bar in (
+        (model, datetime.timedelta(minutes=5)),
+        (hourly_feat, datetime.timedelta(hours=1)),
+    ):
+        expected = _expected_asof_signal(X, one_minute, child, child_bar)
+        assert_series_equal(X[child.name], expected, check_names=False)
+        # self-check: one child bar of lookahead must not match
+        with_lookahead = _expected_asof_signal(
+            X, one_minute, child, child_bar, available_shift=-child_bar
+        )
+        assert not X[child.name].equals(with_lookahead, null_equal=True)
+
+    result = strategy.backtest(X)
     _assert_valid_product_backtest_df(result)
 
 
@@ -1204,6 +1260,64 @@ def test_strategy_backtest_under_walk_forward_cv(fake_data_config: pf.DataConfig
 
     # WalkForward fold 1 val set comes strictly after fold 0 val set
     assert val_date_ranges[0][1] < val_date_ranges[1][0]
+
+
+def test_chunked_strategy_backtest_matches_each_chunk_backtested_alone(
+    fake_data_config: pf.DataConfig,
+):
+    """num_chunks=2 through real Ray, with a feature shared by the strategy and its model (diamond DAG).
+
+    Chunks are standalone backtests: each must equal its rows backtested alone, and the dfs
+    detached around ray.put() must be restored afterwards, the shared feature's included.
+    """
+    _train_model_with_feature(fake_data_config)
+
+    engine = pf.BacktestEngine(mode="vectorized", data_range=SHORT_RANGE)
+    strategy = engine.add_strategy(
+        ProductBacktestStrategy(model_col="alpha_model", feature_col="model_feat"),
+        "5m",
+        num_chunks=2,
+        num_cpus=2,
+    )
+    strategy.add_account(pf.SimulatedAccount("bybit", balances={"USDT": 10_000}))
+    _add_products(strategy, ("BTC_USDT_PERP",), fake_data_config)
+
+    shared_feat = strategy.add_feature(
+        BarRangeFeature(), "5m", name="model_feat", df_form="wide"
+    )
+    _add_products(shared_feat, ("BTC_USDT_PERP",), fake_data_config)
+    model = strategy.add_model(
+        LinearRegression(), "5m", name="alpha_model", df_form="wide", load=True
+    )
+    _add_products(model, ("BTC_USDT_PERP",), fake_data_config)
+    model.add_feature(shared_feat, "5m", name="model_feat", df_form="wide")
+
+    engine.run()
+    X = strategy.X
+    shared_signals = shared_feat.signals_df
+    model_signals = model.signals_df
+
+    result = strategy.backtest(X)
+    _assert_valid_product_backtest_df(result)
+    chunk_col = BacktestStrategyMixin.CHUNK_COL
+    assert sorted(result[chunk_col].unique().to_list()) == [0, 1]
+    # the chunks cover X's rows exactly once, in date order
+    assert_frame_equal(result.select("date", "product"), X.select("date", "product"))
+
+    # the dfs detached for Ray are back, the shared feature's included
+    assert_frame_equal(strategy.X, X)
+    assert_frame_equal(shared_feat.signals_df, shared_signals)
+    assert_frame_equal(model.signals_df, model_signals)
+
+    # NOTE: private, switches the same strategy to one chunk to backtest each chunk's rows alone
+    cast("BacktestStrategyMixin", strategy)._set_chunking(1, None)
+    for chunk_num in (0, 1):
+        chunk = result.filter(pl.col(chunk_col) == chunk_num)
+        chunk_X = X.filter(
+            pl.col("date").is_between(chunk["date"].min(), chunk["date"].max())
+        )
+        alone = strategy.backtest(chunk_X)
+        assert_frame_equal(chunk.drop(chunk_col), alone.drop(chunk_col))
 
 
 # ---------------------------------------------------------------------------
