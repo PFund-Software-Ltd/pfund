@@ -9,11 +9,8 @@ if TYPE_CHECKING:
     from pfund.components._mixins.component_mixin import ComponentMixin
     from pfund.typing import Component
 
-import hashlib
-
 import narwhals as nw
 from pfund_blocks.enums import DataCategory
-from pfund_kit.utils.json import stable_dumps
 
 from pfund.components._mixins.base_mixin import ComponentBaseMixin
 from pfund.components.bar_dataframe import (
@@ -58,28 +55,18 @@ class DataFrameMixin(ComponentBaseMixin):
     complete_df = full_df
 
     def _get_trading_df_stamp(self) -> dict[str, Any]:
-        """Dynamic stamp of this component's trading df: static identity + data range + direct children's df digests.
+        """Full stamp of this component's trading df: static identity + dynamic signal stamp + data range.
 
         Computed fresh on demand (never cached before materialization), so it reflects runtime state
-        (e.g. a loaded child model's weights) and propagates changes one hop at a time up the component DAG.
-        Overridden by BaseModel to include model_sha256.
+        (e.g. a loaded model's weights and direct children's signal digests).
         """
         component = cast("ComponentMixin", self)
         return {
             **component.get_artifact_stamp(),
+            **component._get_signal_stamp(),
             "data_start": self.context.data_start,
             "data_end": self.context.data_end,
-            "child_df_digests": {
-                child.name: child.get_trading_df_digest()
-                for child in sorted(self.components, key=lambda c: c.name)
-            },
         }
-
-    def get_trading_df_digest(self) -> str:
-        """Deterministic digest of this component's trading df stamp, also callable through ActorProxy."""
-        return hashlib.sha256(
-            stable_dumps(self._get_trading_df_stamp()).encode()
-        ).hexdigest()
 
     def load_df(self) -> pl.LazyFrame:
         """Reads back the trading df saved by save_df(), i.e. the component's data artifact.
@@ -117,15 +104,17 @@ class DataFrameMixin(ComponentBaseMixin):
     ) -> str | None:
         """Why the trading df stamped with `metadata` is stale, None if it isn't.
 
-        Checks static identity via `_get_stale_reason()`, then compares dynamic fields against
-        `_get_trading_df_stamp()` (data range, direct children's digests, and on BaseModel `model_sha256`)
-        so the staleness check and the trading df digest share one source of truth.
+        Checks static identity and direct children's signal digests via `_get_stale_reason()`,
+        then compares data range and (on BaseModel) `model_sha256` against `_get_trading_df_stamp()`.
         """
+        if metadata is None:
+            return "it has no stamp"
         component = cast("Component", self)
-        if reason := component._get_stale_reason(metadata):
-            return reason
-        assert metadata is not None
         stamp = self._get_trading_df_stamp()
+        if reason := component._get_stale_reason(
+            metadata, current_child_digests=stamp["child_signal_digests"]
+        ):
+            return reason
         stamped_range = (metadata.data_start, metadata.data_end)
         current_range = (stamp["data_start"], stamp["data_end"])
         if stamped_range != current_range:
@@ -133,16 +122,6 @@ class DataFrameMixin(ComponentBaseMixin):
                 f"it was computed on the data range {stamped_range[0]} -> {stamped_range[1]}, "
                 + f"the engine runs {current_range[0]} -> {current_range[1]}"
             )
-        current_child_digests: dict[str, str] = stamp["child_df_digests"]
-        if metadata.child_df_digests != current_child_digests:
-            changed = sorted(
-                name
-                for name in metadata.child_df_digests.keys()
-                | current_child_digests.keys()
-                if metadata.child_df_digests.get(name)
-                != current_child_digests.get(name)
-            )
-            return f"its child component(s) {changed} signals have changed"
         if "model_sha256" in stamp:
             current_model_sha256: str | None = stamp["model_sha256"]
             if current_model_sha256 is None:
@@ -176,6 +155,7 @@ class DataFrameMixin(ComponentBaseMixin):
                 + "compute them before save_df()"
             )
         component = cast("Component", self)
+        component._assert_child_signals_saved("trading df")
         self._feed.save_artifact(
             component,
             ArtifactType.data,

@@ -107,12 +107,20 @@ class DatasetArtifactMetadata(ArtifactMetadata):
     # hash of the component's setup that wrote the artifact (component._component_sha256), stamped for the same reason:
     # the component's dir is reused across reruns, so an artifact written with another setup is stale
     component_sha256: str
+    # each direct child's signal digest (child.get_signal_digest()), by name:
+    # propagates dynamic child changes (e.g. a retrained child model) one hop at a time up the component DAG,
+    # without data_start/data_end so a model can still be loaded on another data range;
+    # empty by default, so an artifact stamped before it was goes stale if the component has children
+    child_signal_digests: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
     def from_component(cls, component: Component) -> Self:
         return cls(
             source_sha256=component._source_sha256,
             component_sha256=component._component_sha256,
+            child_signal_digests=cast(
+                "dict[str, str]", component._get_child_signal_digests()
+            ),
         )
 
 
@@ -128,10 +136,6 @@ class DataArtifactMetadata(DatasetArtifactMetadata):
     # None by default, so a df stamped before the range was goes stale instead of failing to parse
     data_start: datetime.date | None = None
     data_end: datetime.date | None = None
-    # each direct child's trading df digest (child.get_trading_df_digest()), by name:
-    # propagates any child change (retrained model, code, setup, range) one hop at a time up the component DAG;
-    # empty by default, so a df stamped before it was goes stale if the component has children
-    child_df_digests: dict[str, str] = Field(default_factory=dict)
     # a model's: the hash of the saved model file whose predictions are the signals (BaseModel._model_sha256),
     # a df predicted by another model is stale, see DataFrameMixin._get_trading_df_stale_reason();
     # None for non-model components
@@ -156,6 +160,9 @@ class ModelArtifactMetadata(DatasetArtifactMetadata):
         return cls(
             source_sha256=component._source_sha256,
             component_sha256=component._component_sha256,
+            child_signal_digests=cast(
+                "dict[str, str]", component._get_child_signal_digests()
+            ),
             trained_on=cast("BaseModel", component).trained_on,
         )
 

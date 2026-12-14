@@ -202,7 +202,7 @@ class TestLoad:
     @pytest.fixture
     def saved(self, model: DummyModel, mocker: MockerFixture) -> Any:
         """Makes the feed return weights [7, 8] stamped with two trained_on entries."""
-        metadata = mocker.Mock(trained_on=TRAINED_ON)
+        metadata = mocker.Mock(trained_on=TRAINED_ON, child_signal_digests={})
         mocker.patch.object(
             model._feed,
             "load_artifact",
@@ -252,6 +252,15 @@ class TestLoad:
         model._logger.warning.assert_called_once()
         assert "its code has changed" in model._logger.warning.call_args.args[0]
         assert model.model.weights == [7.0, 8.0]
+
+    def test_implicit_load_raises_when_child_signals_changed(
+        self, model: DummyModel, saved: Any
+    ):
+        saved.child_signal_digests = {"child_model": "old_digest"}
+        with pytest.raises(RuntimeError, match=r"child_model.*signals have changed"):
+            model.load()
+        # weights are untouched on raise
+        assert model.model.weights == [1.0, 2.0]
 
     def test_non_bytes_artifact_is_rejected(
         self, model: DummyModel, mocker: MockerFixture

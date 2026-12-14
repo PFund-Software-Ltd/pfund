@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, assert_never, cast
+from typing import TYPE_CHECKING, Any, Literal, assert_never, cast
 
 if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import DatasetArtifactMetadata
@@ -154,21 +154,83 @@ class ArtifactMixin:
 
         Purely static (no data range, split or loaded model weights), so it is safe to freeze before
         materialization, e.g. for an mtflow run's identity in BacktestEngine._prepare_run().
-        Dynamic trading df inputs (data range, loaded model weights, direct children's df digests)
-        are stamped separately by DataFrameMixin._get_trading_df_stamp().
+        Dynamic signal-producer state (loaded model weights, direct children's signal digests) is stamped
+        separately by _get_signal_stamp(), and DataFrameMixin._get_trading_df_stamp() adds the data range.
         """
         return {
             "component_sha256": self._component_sha256,
             "source_sha256": self._source_sha256,
         }
 
+    def _get_child_signal_digests(self) -> dict[str, str | None]:
+        """Each direct child's signal digest by name, computed fresh from live state.
+
+        A value is None when that child is an unsaved/unloaded model or has one in its subtree.
+        """
+        component = cast("ComponentMixin", self)
+        return {
+            child.name: child.get_signal_digest()
+            for child in sorted(component.components, key=lambda c: c.name)
+        }
+
+    def _get_signal_stamp(self) -> dict[str, Any]:
+        """Dynamic (runtime-only) stamp of this component as a signal producer: direct children's signal digests.
+
+        Orthogonal to static `get_artifact_stamp()` (which already hashes the subtree's code and setup into
+        `_component_sha256`) and to `data_start`/`data_end`: this tracks only runtime model weight state
+        propagating one hop at a time up the component DAG, so static setup edits still follow the static
+        staleness policy and models remain loadable on another data range.
+        Overridden by BaseModel to include `model_sha256`.
+        """
+        return {
+            "child_signal_digests": self._get_child_signal_digests(),
+        }
+
+    def get_signal_digest(self) -> str | None:
+        """Deterministic digest of this component's signal stamp, also callable through ActorProxy.
+
+        Returns None if this component is an unsaved/unloaded model or any child in its subtree is,
+        so callers cannot stamp an unmatchable signal digest onto a parent artifact.
+        """
+        stamp = self._get_signal_stamp()
+        if "model_sha256" in stamp and stamp["model_sha256"] is None:
+            return None
+        child_digests: dict[str, str | None] = stamp["child_signal_digests"]
+        if any(digest is None for digest in child_digests.values()):
+            return None
+        return hashlib.sha256(stable_dumps(stamp).encode()).hexdigest()
+
+    def _assert_child_signals_saved(
+        self, artifact_kind: Literal["model", "checkpoint", "trading df"]
+    ) -> None:
+        """Raises if any direct child has unsaved or unloaded model weights in its subtree."""
+        unsaved = [
+            name
+            for name, digest in self._get_child_signal_digests().items()
+            if digest is None
+        ]
+        if unsaved:
+            component = cast("ComponentMixin", self)
+            raise RuntimeError(
+                f"cannot save '{component.name}' {artifact_kind}: "
+                + f"child component(s) {unsaved} have unsaved or unloaded model weights; "
+                + "call save() on the child model(s) first"
+            )
+
     def _get_artifact_digest_stamp(self, artifact_type: ArtifactType) -> dict[str, Any]:
         """The stamp hashed into _get_artifact_spec()'s digest for `artifact_type`.
 
-        Data artifacts use the dynamic trading df stamp; BaseModel overrides to add model_sha256 for model artifacts.
+        Data artifacts use the dynamic trading df stamp; model and checkpoint artifacts include
+        child_signal_digests (and BaseModel adds model_sha256 for model artifacts).
+        Source artifacts use only the static stamp.
         """
         if artifact_type == ArtifactType.data:
             return cast("ComponentMixin", self)._get_trading_df_stamp()
+        if artifact_type in (ArtifactType.model, ArtifactType.checkpoint):
+            return {
+                **self.get_artifact_stamp(),
+                "child_signal_digests": self._get_child_signal_digests(),
+            }
         return dict(self.get_artifact_stamp())
 
     def _get_artifact_location(
@@ -298,18 +360,50 @@ class ArtifactMixin:
         if is_other_run_of_project:
             run.use_artifact(producer["name"], producer["run"])
 
-    def _get_stale_reason(self, metadata: DatasetArtifactMetadata | None) -> str | None:
+    def _get_child_signals_stale_reason(
+        self,
+        metadata: DatasetArtifactMetadata,
+        *,
+        current_child_digests: dict[str, str | None] | None = None,
+    ) -> str | None:
+        """Why the artifact's direct children's signal digests no longer match, None if they do."""
+        if current_child_digests is None:
+            current_child_digests = self._get_child_signal_digests()
+        if unsaved := sorted(
+            name for name, digest in current_child_digests.items() if digest is None
+        ):
+            return f"its child component(s) {unsaved} have unsaved or unloaded model weights"
+        if metadata.child_signal_digests != current_child_digests:
+            changed = sorted(
+                name
+                for name in metadata.child_signal_digests.keys()
+                | current_child_digests.keys()
+                if name not in metadata.child_signal_digests
+                or name not in current_child_digests
+                or metadata.child_signal_digests[name] != current_child_digests[name]
+            )
+            return f"its child component(s) {changed} signals have changed"
+        return None
+
+    def _get_stale_reason(
+        self,
+        metadata: DatasetArtifactMetadata | None,
+        *,
+        current_child_digests: dict[str, str | None] | None = None,
+    ) -> str | None:
         """Why an artifact stamped with `metadata` doesn't belong to the component as it runs now, None if it does.
 
-        The data selection (incl. the data range and the split) isn't checked: an artifact may be loaded under
-        another one on purpose, e.g. a model trained on train is loaded under test via artifact_path.
-        The trading df's data range, child digests and model hash are checked by
-        DataFrameMixin._get_trading_df_stale_reason() instead, not here: a model's weights
-        may be used on another range on purpose.
+        Checks static identity (setup and code) and direct children's signal digests (range-independent, so a
+        retrained child model makes both parent dfs and parent model weights stale, without invalidating models
+        loaded on another data range).
+        The data selection (incl. the data range and the split) isn't checked here: a model's weights may be
+        loaded under another range on purpose. The trading df's data range and own model hash are checked by
+        DataFrameMixin._get_trading_df_stale_reason() instead.
         Whether a loaded model is used on the rows it was trained on is warned by BacktestModelMixin._warn_if_in_sample().
 
         Args:
             metadata: the artifact's per-partition metadata, None if it has none.
+            current_child_digests: optional pre-computed `_get_child_signal_digests()` to avoid recomputing it.
         """
         if metadata is None:
             return "it has no stamp"
@@ -317,4 +411,6 @@ class ArtifactMixin:
             return "its setup (declared data, params, config, signal columns or child components) has changed"
         if metadata.source_sha256 != self._source_sha256:
             return "its code has changed"
-        return None
+        return self._get_child_signals_stale_reason(
+            metadata, current_child_digests=current_child_digests
+        )

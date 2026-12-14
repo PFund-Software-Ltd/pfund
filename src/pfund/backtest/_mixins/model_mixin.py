@@ -267,6 +267,9 @@ class BacktestModelMixin(BacktestMixin):
         self._assert_slot_trained_on(
             slot, artifact_path, metadata, artifact_kind="model"
         )
+        model._assert_child_signals_match(
+            metadata, artifact_kind="model", artifact_path=artifact_path
+        )
         model._restore_saved_model(data, metadata)
 
     def _find_trained_split(
@@ -398,6 +401,7 @@ class BacktestModelMixin(BacktestMixin):
         it keeps its trained_on: it wasn't trained on the current split.
         """
         model = cast("BaseModel", self)
+        self._assert_child_signals_saved("model")
         artifact = model._encode()
         weights_sha256 = model._weights_sha256(artifact)
         # raises if the split is missing or val/test, before anything is written
@@ -538,6 +542,11 @@ class BacktestModelMixin(BacktestMixin):
                 metadata,
                 artifact_kind="checkpoint",
             )
+            model._assert_child_signals_match(
+                metadata,
+                artifact_kind="checkpoint",
+                artifact_path=resolved_path,
+            )
         # warn only, like BaseModel.load(): the user decides whether to resume from it
         if reason := self._get_stale_reason(metadata):
             self.logger.warning(
@@ -569,6 +578,7 @@ class BacktestModelMixin(BacktestMixin):
                 "save_checkpoint is not implemented for this model"
             )
         model = cast("BaseModel", self)
+        self._assert_child_signals_saved("checkpoint")
         weights_sha256 = model._weights_sha256()
         # a checkpoint is saved while training on the current split, after what the model was already trained on
         trained_on = self._resolve_trained_on_for_save(weights_sha256=weights_sha256)

@@ -474,3 +474,97 @@ def test_default_run_rejects_incremental_training_from_mtflow_run(
         train(model_2, model_case, target_offset=1.0)
         with pytest.raises(RuntimeError, match=r"without an mtflow run.*reset\(\)"):
             model_2.save()
+
+
+def test_load_checkpoint_raises_when_child_model_is_retrained(
+    fake_data_config: pf.DataConfig,
+    mocker: MockerFixture,
+):
+    """An implicit load_checkpoint(step=...) refuses a checkpoint trained on an older child model's signals."""
+
+    def train_child(*, target_offset: float = 0.0) -> None:
+        engine = pf.BacktestEngine(mode="vectorized", data_range=D1)
+        child = engine.add_model(
+            LinearRegression(), "1m", name="child_model", df_form="wide"
+        )
+        child.add_data(
+            "bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config
+        )
+        engine.run()
+        train(
+            child,
+            ModelCase(make=LinearRegression, fit=_fit_sklearn),
+            target_offset=target_offset,
+        )
+        child.save()
+        child.update_df(child.predict(child.X))
+        child.save_df()
+        _new_session()
+
+    train_child()
+
+    # 7 = 6 fake OHLCV/count features + 1 signal column from child_model
+    pytorch_case = ModelCase(make=lambda: nn.Linear(7, 1), fit=_fit_pytorch)
+    engine_1 = pf.BacktestEngine(mode="vectorized", data_range=D1)
+    parent_1 = engine_1.add_model(
+        pytorch_case.make(), "1m", name="parent_torch", df_form="wide"
+    )
+    parent_1.add_data(
+        "bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config
+    )
+    child_1 = parent_1.add_model(
+        LinearRegression(), "1m", name="child_model", df_form="wide"
+    )
+    child_1.add_data(
+        "bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config
+    )
+    engine_1.run()
+    train(parent_1, pytorch_case)
+    parent_1.save_checkpoint({"epoch": 1}, step=1)
+    ckpt_path = parent_1._get_artifact_location("checkpoint", checkpoint_step=1)
+    _new_session()
+
+    # retrain child_model and save it
+    train_child(target_offset=1.0)
+
+    engine_2 = pf.BacktestEngine(mode="vectorized", data_range=D1)
+    parent_2 = engine_2.add_model(
+        pytorch_case.make(), "1m", name="parent_torch", df_form="wide"
+    )
+    parent_2.add_data(
+        "bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config
+    )
+    child_2 = parent_2.add_model(
+        LinearRegression(), "1m", name="child_model", df_form="wide"
+    )
+    child_2.add_data(
+        "bybit", "BTC_USDT_PERP", as_features=True, config=fake_data_config
+    )
+    engine_2.run()
+    train(parent_2, pytorch_case, target_offset=2.0)
+    pred_before = parent_2.predict(parent_2.X)
+
+    # implicit step=1 raises before weights change
+    with pytest.raises(RuntimeError, match=r"child_model.*signals have changed"):
+        parent_2.load_checkpoint(step=1)
+    assert_array_equal(parent_2.predict(parent_2.X), pred_before)
+
+    # explicit artifact_path warns and loads the checkpoint
+    warn_spy = mocker.spy(parent_2.logger, "warning")
+    ckpt = parent_2.load_checkpoint(artifact_path=ckpt_path)
+    assert ckpt == {"epoch": 1}
+    assert any(
+        "is stale" in str(c.args[0]) and "child_model" in str(c.args[0])
+        for c in warn_spy.call_args_list
+    )
+
+    # retraining child_model without save() blocks parent_torch.save_checkpoint()
+    train(
+        child_2,
+        ModelCase(make=LinearRegression, fit=_fit_sklearn),
+        target_offset=3.0,
+    )
+    with pytest.raises(
+        RuntimeError, match=r"child_model.*unsaved or unloaded.*save\(\)"
+    ):
+        parent_2.save_checkpoint({"epoch": 2}, step=2)

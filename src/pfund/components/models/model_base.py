@@ -313,11 +313,11 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         return self._model_sha256 if self._has_unchanged_weights() else None
 
     @override
-    def _get_trading_df_stamp(self) -> dict[str, Any]:
-        # the saved model too: a retrained model changes this model's trading df digest,
-        # which propagates one hop at a time into every ancestor's child_df_digests
+    def _get_signal_stamp(self) -> dict[str, Any]:
+        # the saved model too: a retrained model changes this model's signal digest,
+        # which propagates one hop at a time into every ancestor's child_signal_digests
         return {
-            **super()._get_trading_df_stamp(),
+            **super()._get_signal_stamp(),
             "model_sha256": self._get_signals_model_sha256(),
         }
 
@@ -406,7 +406,37 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         data, metadata = self._feed.load_artifact(
             self, ArtifactType.model, artifact_path=artifact_path, include_metadata=True
         )
-        self._restore_saved_model(data, cast("ModelArtifactMetadata | None", metadata))
+        metadata = cast("ModelArtifactMetadata | None", metadata)
+        if artifact_path is None:
+            self._assert_child_signals_match(metadata, artifact_kind="model")
+        self._restore_saved_model(data, metadata)
+
+    def _assert_child_signals_match(
+        self,
+        metadata: ModelArtifactMetadata | None,
+        *,
+        artifact_kind: Literal["model", "checkpoint"] = "model",
+        artifact_path: str | Path | None = None,
+    ) -> None:
+        """Raises if a saved model/checkpoint's child signal digests no longer match current children.
+
+        Called on implicit/slot loads before weights are restored so old weights are never silently
+        applied to a retrained child model's signals; explicit artifact_path loads skip this and
+        warn via _get_stale_reason().
+        """
+        if metadata is None:
+            return
+        if reason := self._get_child_signals_stale_reason(metadata):
+            location = f" at {artifact_path}" if artifact_path is not None else ""
+            loader = (
+                "model.load(artifact_path=...)"
+                if artifact_kind == "model"
+                else "model.load_checkpoint(artifact_path=...)"
+            )
+            raise RuntimeError(
+                f"'{self.name}' saved {artifact_kind}{location} is stale: {reason}; "
+                + f"retrain and save it, or pass {loader} to use it anyway"
+            )
 
     def _restore_saved_model(
         self, data: Any, metadata: ModelArtifactMetadata | None

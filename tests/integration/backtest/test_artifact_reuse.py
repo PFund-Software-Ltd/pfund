@@ -889,3 +889,188 @@ def test_grandparent_df_is_recomputed_when_grandchild_model_is_retrained(
     assert reasons.keys() == {outer_name, inner_name}
     assert "child" in reasons[inner_name]
     assert inner_name in reasons[outer_name]
+
+
+def _train_stacked_child(
+    data_config: pf.DataConfig,
+    *,
+    name: str = "child_model",
+    target_offset: float = 0.0,
+) -> Any:
+    engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    child = engine.add_model(LinearRegression(), "1m", name=name, df_form="wide")
+    _add_data(child, data_config)
+    engine.run()
+    _train(child, target_offset=target_offset)
+    child.save()
+    _save_df(child)
+    child_path = child._get_model_path(("train", 0))
+    BacktestEngine._remove_singleton()
+    return child_path
+
+
+def test_stacked_model_implicit_load_raises_when_child_model_is_retrained(
+    fake_data_config: pf.DataConfig,
+    mocker: MockerFixture,
+):
+    """A parent model's weights record its direct children's signal digests (without data_range):
+    loading on another data range passes with no warning, while retraining the child model makes
+    implicit/auto loads raise before touching weights and explicit artifact_path loads warn.
+    """
+    child_path = _train_stacked_child(fake_data_config)
+
+    # train and save parent_model -> child_model on MODEL_RANGE
+    engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    parent = engine.add_model(
+        LinearRegression(), "1m", name="parent_model", df_form="wide"
+    )
+    _add_data(parent, fake_data_config)
+    child = parent.add_model(
+        LinearRegression(), "1m", name="child_model", df_form="wide"
+    )
+    _add_data(child, fake_data_config)
+    engine.run()
+    _train(parent)
+    parent.save()
+    _save_df(parent)
+    parent_path = parent._get_model_path(("train", 0))
+    BacktestEngine._remove_singleton()
+
+    # Case A: another data range with the same child weights -> explicit load succeeds with no stale warning
+    engine_other = pf.BacktestEngine(mode="vectorized", data_range=OTHER_RANGE)
+    parent_other = engine_other.add_model(
+        LinearRegression(), "1m", name="parent_model", df_form="wide"
+    )
+    _add_data(parent_other, fake_data_config)
+    child_other = parent_other.add_model(
+        LinearRegression(), "1m", name="child_model", df_form="wide", load=child_path
+    )
+    _add_data(child_other, fake_data_config)
+    engine_other.run()
+    warn_spy = mocker.spy(parent_other.logger, "warning")
+    parent_other.load(artifact_path=parent_path)
+    assert not any("is stale" in str(c.args[0]) for c in warn_spy.call_args_list)
+    BacktestEngine._remove_singleton()
+
+    # Case B: retrain child_model and save it; parent_model is NOT retrained
+    _train_stacked_child(fake_data_config, target_offset=1.0)
+
+    # B1: implicit slot load on parent_model raises before touching weights
+    engine_reload = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    parent_reload = engine_reload.add_model(
+        LinearRegression(), "1m", name="parent_model", df_form="wide"
+    )
+    _add_data(parent_reload, fake_data_config)
+    child_reload = parent_reload.add_model(
+        LinearRegression(), "1m", name="child_model", df_form="wide"
+    )
+    _add_data(child_reload, fake_data_config)
+    engine_reload.run()
+    _train(parent_reload, target_offset=5.0)
+    pred_before = parent_reload.predict(parent_reload.X)
+    with pytest.raises(RuntimeError, match=r"child_model.*signals have changed"):
+        parent_reload.load()
+    assert_array_equal(parent_reload.predict(parent_reload.X), pred_before)
+
+    # B2: explicit artifact_path warns and loads parent_model's weights anyway
+    warn_spy.reset_mock()
+    parent_reload.load(artifact_path=parent_path)
+    assert any(
+        "is stale" in str(c.args[0]) and "child_model" in str(c.args[0])
+        for c in warn_spy.call_args_list
+    )
+    BacktestEngine._remove_singleton()
+
+    # B3: strategy auto-loading parent_model raises before running predictions on the new child
+    engine_strat = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    strategy = engine_strat.add_strategy(MyStrategy(), "1m")
+    strategy.add_account(pf.SimulatedAccount("bybit", balances={"USDT": 10_000}))
+    _add_data(strategy, fake_data_config)
+    strat_parent = strategy.add_model(
+        LinearRegression(), "1m", name="parent_model", df_form="wide"
+    )
+    _add_data(strat_parent, fake_data_config)
+    strat_child = strat_parent.add_model(
+        LinearRegression(), "1m", name="child_model", df_form="wide"
+    )
+    _add_data(strat_child, fake_data_config)
+    with pytest.raises(RuntimeError, match=r"child_model.*signals have changed"):
+        engine_strat.run()
+    BacktestEngine._remove_singleton()
+
+
+def test_stacked_model_through_feature_detects_retrained_grandchild_model(
+    fake_data_config: pf.DataConfig,
+):
+    """Retraining a grandchild model propagates through a middle feature's signal digest to the parent model."""
+    _train_stacked_child(fake_data_config, name="leaf_model")
+
+    engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    parent = engine.add_model(
+        LinearRegression(), "1m", name="top_model", df_form="wide"
+    )
+    _add_data(parent, fake_data_config)
+    bridge = parent.add_feature(CloseFeature(), "1m", name="bridge_feature")
+    _add_data(bridge, fake_data_config)
+    leaf = bridge.add_model(LinearRegression(), "1m", name="leaf_model", df_form="wide")
+    _add_data(leaf, fake_data_config)
+    engine.run()
+    _train(parent)
+    parent.save()
+    BacktestEngine._remove_singleton()
+
+    # retrain leaf_model; top_model's direct child is bridge_feature
+    _train_stacked_child(fake_data_config, name="leaf_model", target_offset=1.0)
+
+    engine_reload = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    parent_reload = engine_reload.add_model(
+        LinearRegression(), "1m", name="top_model", df_form="wide"
+    )
+    _add_data(parent_reload, fake_data_config)
+    bridge_reload = parent_reload.add_feature(
+        CloseFeature(), "1m", name="bridge_feature"
+    )
+    _add_data(bridge_reload, fake_data_config)
+    leaf_reload = bridge_reload.add_model(
+        LinearRegression(), "1m", name="leaf_model", df_form="wide"
+    )
+    _add_data(leaf_reload, fake_data_config)
+    engine_reload.run()
+    with pytest.raises(RuntimeError, match=r"bridge_feature.*signals have changed"):
+        parent_reload.load()
+    BacktestEngine._remove_singleton()
+
+
+def test_save_and_save_df_raise_when_child_model_is_unsaved(
+    fake_data_config: pf.DataConfig,
+):
+    """Saving a parent model or parent feature df refuses to stamp an unsaved child/grandchild model."""
+    _train_stacked_child(fake_data_config, name="leaf_model")
+
+    engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    parent = engine.add_model(
+        LinearRegression(), "1m", name="top_model", df_form="wide"
+    )
+    _add_data(parent, fake_data_config)
+    bridge = parent.add_feature(CloseFeature(), "1m", name="bridge_feature")
+    _add_data(bridge, fake_data_config)
+    leaf = bridge.add_model(LinearRegression(), "1m", name="leaf_model", df_form="wide")
+    _add_data(leaf, fake_data_config)
+    engine.run()
+
+    # retrain leaf_model in-session without saving -> None propagates through bridge_feature
+    _train(leaf, target_offset=3.0)
+    assert leaf.get_signal_digest() is None
+    assert bridge.get_signal_digest() is None
+
+    _train(parent)
+    with pytest.raises(
+        RuntimeError, match=r"bridge_feature.*unsaved or unloaded.*save\(\)"
+    ):
+        parent.save()
+
+    with pytest.raises(
+        RuntimeError, match=r"leaf_model.*unsaved or unloaded.*save\(\)"
+    ):
+        bridge.save_df()
+    BacktestEngine._remove_singleton()
