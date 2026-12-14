@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
     from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart
     from pfund.components.models.model_base import BaseModel, Prediction
+    from pfund.typing import Component
 
 import os
 import warnings
@@ -24,6 +25,51 @@ class BacktestModelMixin(BacktestMixin):
 
     Adopted onto a model via ``BacktestModelMixin._adopt(model)``.
     """
+
+    @override
+    def _init_backtest_state(self) -> None:
+        super()._init_backtest_state()
+        # the weights when added as a backtestee, restored by reset(); None for child models or lazy torch modules
+        self._initial_weights: bytes | None = None
+        # True when the current weights were loaded via artifact_path from another run (allows incremental training)
+        self._loaded_from_other_run: bool = False
+
+    @override
+    def set_as_backtestee(self) -> None:
+        super().set_as_backtestee()
+        self._initial_weights = cast("BaseModel", self)._get_initial_weights()
+
+    def _reset_weight_state(self) -> None:
+        cast("BaseModel", super())._reset_weight_state()
+        self._loaded_from_other_run = False
+
+    def reset(self) -> None:
+        """Puts a backtestee model back to its weights when added, with no training history (trained_on).
+
+        Call it to train from scratch, e.g. per cross-validation fold: without it, a save() after training
+        on another split of the same run raises.
+        Unlike torch's reset_parameters(), the weights aren't re-randomized, they're the same as when added.
+        A torch module's weights are restored in place, so references to it (e.g. an optimizer) stay valid,
+        though an optimizer's own state (e.g. momentum) isn't reset.
+        Until it's trained and saved again, the model counts as not loaded, predict() raises.
+
+        Raises:
+            RuntimeError: the model is not a top-level backtestee, or its weights couldn't be encoded
+                when added (e.g. a lazy torch module).
+        """
+        if not self._is_backtestee:
+            raise RuntimeError(
+                f"cannot reset '{self.name}': only a top-level model added via engine.add_model() can be reset"
+            )
+        if self._initial_weights is None:
+            raise RuntimeError(
+                f"cannot reset '{self.name}': its weights weren't initialized when it was added (e.g. a lazy torch module), "
+                + "set a fresh model instead, model.model = ..."
+            )
+        model = cast("BaseModel", self)
+        model._restore_state(model._decode(self._initial_weights))
+        # after _restore_state(): an sklearn model is restored through the model setter, which clears state too
+        self._reset_weight_state()
 
     @override
     def _materialize(self):
@@ -128,10 +174,35 @@ class BacktestModelMixin(BacktestMixin):
         if slot is None:
             # an explicit artifact_path is the user's choice, e.g. a model trained on another data range
             cast("BaseModel", super()).load(artifact_path)
+            self._loaded_from_other_run = self._is_artifact_from_other_run(
+                ArtifactType.model, artifact_path
+            )
         else:
             self._load_from_slot(slot, artifact_path)
+            self._loaded_from_other_run = False
         self._use_artifact(ArtifactType.model, artifact_path)
         self._warn_if_in_sample(self.context._active_split)
+
+    def _is_artifact_from_other_run(
+        self,
+        artifact_type: ArtifactType,
+        artifact_path: str | Path | None,
+        checkpoint_step: int | None = None,
+    ) -> bool:
+        """True if `artifact_path` points to a bytes artifact written by another (env, project, run) than this run."""
+        if artifact_path is None or self.store._blob_io is None:
+            return False
+        producer = self._get_artifact_producer(
+            artifact_type, artifact_path, checkpoint_step
+        )
+        current = self._feed.create_data_model(
+            cast("Component", self), artifact_type, checkpoint_step=checkpoint_step
+        )
+        return (producer["env"], producer["project"], producer["run"]) != (
+            str(current.env),
+            current.project,
+            current.run,
+        )
 
     def _get_model_path(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
         """Where the model saved under `split` of the current data setup is stored, whether or not it exists."""
@@ -148,7 +219,7 @@ class BacktestModelMixin(BacktestMixin):
         *,
         artifact_kind: Literal["model", "checkpoint"] = "model",
     ) -> None:
-        """Checks that the artifact saved under `slot` was trained on exactly that split of the current data setup.
+        """Checks that the artifact saved under `slot` was last trained on that split of the current data setup.
 
         A split dir doesn't name the data range, e.g. split=721_1d/train holds the artifact of whichever range
         saved it last, like the trading df's table, see DataFrameMixin.load_df(). Checked before weights are restored.
@@ -163,7 +234,13 @@ class BacktestModelMixin(BacktestMixin):
             f"no {artifact_kind} is saved under {part!r}"
         )
         expected = TrainedOn.from_dataset_splits(self.dataset_splits, part, fold)
-        if trained_on != [expected]:
+        is_default_run = self.context.mtflow_run is None
+        is_match = (
+            trained_on == [expected]
+            if is_default_run
+            else bool(trained_on) and trained_on[-1] == expected
+        )
+        if not is_match:
             loader = (
                 "model.load(artifact_path=...)"
                 if artifact_kind == "model"
@@ -178,7 +255,7 @@ class BacktestModelMixin(BacktestMixin):
     def _load_from_slot(
         self, slot: tuple[SplitPart, FoldNum | None], artifact_path: str | Path
     ) -> None:
-        """Loads the model saved under the split dir `slot`, if it was trained on exactly that split of the current data setup."""
+        """Loads the model saved under the split dir `slot`, if it was last trained on that split of the current data setup."""
         model = cast("BaseModel", self)
         data, metadata = self._feed.load_artifact(
             model,
@@ -315,7 +392,8 @@ class BacktestModelMixin(BacktestMixin):
         """Persists the trained model, stamped with what it was trained on, see _resolve_trained_on_for_save().
 
         A loaded or previously saved model trained again on the same split, e.g. resumed from a checkpoint,
-        keeps its trained_on. Trained again on another split (incremental training) raises without an mtflow run.
+        keeps its trained_on. Trained again on another split (incremental training) is only allowed across
+        mtflow runs (when running under an mtflow run and loaded from another run via artifact_path).
         Saved with its weights unchanged, e.g. under another data selection,
         it keeps its trained_on: it wasn't trained on the current split.
         """
@@ -331,9 +409,8 @@ class BacktestModelMixin(BacktestMixin):
         except Exception:
             self._trained_on = previous_trained_on
             raise
-        model._last_weights_sha256 = weights_sha256
-        # the hash of the bytes just written, i.e. of the saved model file
-        model._model_sha256 = weights_sha256
+        model._record_saved_weights(weights_sha256, is_model_artifact=True)
+        self._loaded_from_other_run = False
         self._log_artifact(ArtifactType.model)
 
     def _resolve_trained_on_for_save(
@@ -349,9 +426,9 @@ class BacktestModelMixin(BacktestMixin):
         With 100% train (the default), the train set is in use without use_split().
 
         Raises:
-            RuntimeError: no split is in use; or, without an mtflow run, the model was trained on another split
-                before this one, e.g. trained on fold 0 then on fold 1 without reset(), or loaded and trained
-                on another data range: a saved model must be trained on its split only.
+            RuntimeError: no split is in use; or the model was trained on another split before this one,
+                e.g. trained on fold 0 then on fold 1 without reset(), or in default_run, or loaded from
+                the same run: incremental training is only allowed across mtflow runs.
             ValueError: the split in use is the val or test set.
         """
         part, fold = self.active_split
@@ -363,28 +440,31 @@ class BacktestModelMixin(BacktestMixin):
         model = cast("BaseModel", self)
         trained_on = list(model.trained_on)
         # the weights haven't changed since the last load or save
-        is_untrained_since_last = (
-            model._last_weights_sha256 is not None
-            and model._last_weights_sha256
-            == (model._weights_sha256() if weights_sha256 is None else weights_sha256)
-        )
-        if is_untrained_since_last:
+        if model._has_unchanged_weights(weights_sha256):
             return trained_on
         current = TrainedOn.from_dataset_splits(self.dataset_splits, part, fold)
         if not trained_on:
             return [current]
         if trained_on[-1] == current:
             return trained_on
-        # TODO(mtflow): incremental training is only allowed across mtflow runs: a model loaded from another run
-        # by artifact_path and trained on this run's split. Model trained on another split of the same run should raise too.
         is_default_run = self.context.mtflow_run is None
-        if is_default_run:
+        if is_default_run or not self._loaded_from_other_run:
+            reason = (
+                "without an mtflow run, a saved model must be trained on its split only"
+                if is_default_run
+                else "within a run, a saved model must be trained on its split only"
+            )
+            hint = (
+                f"call {self.name}.reset() before training it from scratch"
+                if is_default_run
+                else f"call {self.name}.reset() before training it from scratch, "
+                + "or load a model from another run via artifact_path for incremental training"
+            )
             raise RuntimeError(
                 f"cannot save '{self.name}' trained on {part!r}"
                 + (f" (fold {fold})" if fold is not None else "")
                 + f" on top of what it was already trained on ({trained_on[-1]}): "
-                + "without an mtflow run, a saved model is trained on its split only, "
-                + f"call {self.name}.reset() before training it from scratch"
+                + f"{reason}; {hint}"
             )
         return [*trained_on, current]
 
@@ -468,11 +548,12 @@ class BacktestModelMixin(BacktestMixin):
         )
         # like BaseModel.load(): the model's state goes into the model (load_state_dict copies it onto its device),
         # the user gets the rest, and a save() continues from the checkpoint's trained_on
-        model._restore_state(checkpoint.pop(model._checkpoint_model_key))
-        model._last_weights_sha256 = model._weights_sha256()
-        # a checkpoint's weights are no saved model
-        model._model_sha256 = None
-        model._trained_on = list(metadata.trained_on) if metadata else []
+        model._restore_checkpoint_state(
+            checkpoint.pop(model._checkpoint_model_key), metadata
+        )
+        self._loaded_from_other_run = self._is_artifact_from_other_run(
+            ArtifactType.checkpoint, artifact_path, checkpoint_step=step
+        )
         self._use_artifact(ArtifactType.checkpoint, artifact_path, checkpoint_step=step)
         self._warn_if_in_sample(self.context._active_split)
         return checkpoint
@@ -504,7 +585,6 @@ class BacktestModelMixin(BacktestMixin):
         except Exception:
             self._trained_on = previous_trained_on
             raise
-        model._last_weights_sha256 = weights_sha256
-        # trained on since the last save(), the weights are no saved model
-        model._model_sha256 = None
+        model._record_saved_weights(weights_sha256, is_model_artifact=False)
+        self._loaded_from_other_run = False
         self._log_artifact(ArtifactType.checkpoint, checkpoint_step=step)

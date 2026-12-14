@@ -298,6 +298,7 @@ class TestBacktestOnlyMethods:
     @pytest.mark.parametrize(
         ("method", "args"),
         [
+            pytest.param("reset", (), id="reset"),
             pytest.param("save", (), id="save"),
             pytest.param("save_checkpoint", ({}, 1), id="save_checkpoint"),
             pytest.param("load_checkpoint", (), id="load_checkpoint"),
@@ -308,3 +309,8 @@ class TestBacktestOnlyMethods:
     ):
         with pytest.raises(RuntimeError, match=rf"'DummyModel'\.{method}\(\)"):
             getattr(model, method)(*args)
+
+    def test_init_does_not_eagerly_encode_initial_weights(self, mocker: MockerFixture):
+        encode = mocker.spy(DummyModel, "_encode")
+        DummyModel(Net([1.0, 2.0]))
+        encode.assert_not_called()

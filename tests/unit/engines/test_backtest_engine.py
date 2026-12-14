@@ -1456,6 +1456,7 @@ class TestSaveIsBacktestOnly:
     @pytest.mark.parametrize(
         "call",
         [
+            pytest.param(lambda model: model.reset(), id="reset"),
             pytest.param(lambda model: model.save(), id="save"),
             pytest.param(
                 lambda model: model.save_checkpoint({}, step=1), id="save_checkpoint"
@@ -1472,6 +1473,15 @@ class TestSaveIsBacktestOnly:
 
         with pytest.raises(RuntimeError, match="only available in backtesting"):
             call(model)
+
+    def test_child_model_cannot_reset_and_does_not_snapshot_initial_weights(
+        self, strategy: Any
+    ):
+        child = strategy.add_model(_SplitModel(LinearRegression()), name="child")
+
+        assert child._initial_weights is None
+        with pytest.raises(RuntimeError, match="only a top-level model"):
+            child.reset()
 
 
 class TestBacktestModelAutoLoad:

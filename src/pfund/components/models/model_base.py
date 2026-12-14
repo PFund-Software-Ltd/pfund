@@ -119,8 +119,6 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         ):
             self._set_source_file_path(source_file_path)
         self._assert_no_model_method_collisions()
-        # the weights as added, restored by reset(); None if they can't be encoded yet, see _get_initial_weights()
-        self._initial_weights: bytes | None = self._get_initial_weights()
 
     @property
     def model(self) -> UnderlyingModelT:
@@ -134,6 +132,10 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         Those loads set their metadata after putting the model in, so it isn't cleared by them.
         """
         self._model: UnderlyingModelT = model
+        self._reset_weight_state()
+
+    def _reset_weight_state(self) -> None:
+        """Clears the model's loaded/saved weight hashes and training history."""
         self._last_weights_sha256 = None
         self._model_sha256 = None
         self._trained_on = []
@@ -289,16 +291,26 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 f"'{self.name}' has not been loaded, call model.load() to load back a trained model"
             )
 
+    def _has_unchanged_weights(self, weights_sha256: str | None = None) -> bool:
+        """True if the weights were loaded or saved and have not changed since."""
+        return self._last_weights_sha256 is not None and self._last_weights_sha256 == (
+            self._weights_sha256() if weights_sha256 is None else weights_sha256
+        )
+
+    def _record_saved_weights(
+        self, weights_sha256: str, *, is_model_artifact: bool
+    ) -> None:
+        """Records weight hashes after save() (is_model_artifact=True) or save_checkpoint() (False)."""
+        self._last_weights_sha256 = weights_sha256
+        # a saved model file sets _model_sha256; a checkpoint is not a saved model artifact
+        self._model_sha256 = weights_sha256 if is_model_artifact else None
+
     def _get_signals_model_sha256(self) -> str | None:
         """The saved model the current weights are, stamped on the trading df, see DataArtifactMetadata.model_sha256.
 
         None if the weights changed since the last load/save, e.g. trained again, they're no saved model.
         """
-        is_weights_unchanged = (
-            self._last_weights_sha256 is not None
-            and self._last_weights_sha256 == self._weights_sha256()
-        )
-        return self._model_sha256 if is_weights_unchanged else None
+        return self._model_sha256 if self._has_unchanged_weights() else None
 
     @override
     def _get_trading_df_stamp(self) -> dict[str, Any]:
@@ -365,32 +377,8 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         """Restores a decoded state into the model, e.g. load_state_dict()."""
 
     def _get_initial_weights(self) -> bytes | None:
-        """The model's weights as added, for reset(); None if they can't be encoded yet, e.g. a lazy torch module."""
+        """The model's weights as added, snapshotted for backtestee models by BacktestModelMixin; None if they can't be encoded yet."""
         return self._encode()
-
-    def reset(self) -> None:
-        """Puts the model back to its weights when it was added, with no training history (trained_on).
-
-        Call it to train from scratch, e.g. per cross-validation fold: without it, a save() after training
-        again assumes the training continued from the current weights and adds the split to trained_on.
-        Unlike torch's reset_parameters(), the weights aren't re-randomized, they're the same as when added.
-        A torch module's weights are restored in place, so references to it (e.g. an optimizer) stay valid,
-        though an optimizer's own state (e.g. momentum) isn't reset.
-        Until it's trained and saved again, the model counts as not loaded, predict() raises.
-
-        Raises:
-            RuntimeError: the weights couldn't be encoded when the model was added, e.g. a lazy torch module.
-        """
-        if self._initial_weights is None:
-            raise RuntimeError(
-                f"cannot reset '{self.name}': its weights weren't initialized when it was added (e.g. a lazy torch module), "
-                + "set a fresh model instead, model.model = ..."
-            )
-        self._restore_state(self._decode(self._initial_weights))
-        # after _restore_state(): an sklearn model is restored through the model setter, which clears them too
-        self._last_weights_sha256 = None
-        self._model_sha256 = None
-        self._trained_on = []
 
     def load(
         self,
@@ -440,6 +428,15 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         self._model_sha256 = hashlib.sha256(data).hexdigest()
         self._trained_on = list(metadata.trained_on) if metadata else []
 
+    def _restore_checkpoint_state(
+        self, state: Any, metadata: ModelArtifactMetadata | None
+    ) -> None:
+        """Restores a checkpoint's model state and training history; a checkpoint's weights are no saved model."""
+        self._restore_state(state)
+        self._last_weights_sha256 = self._weights_sha256()
+        self._model_sha256 = None
+        self._trained_on = list(metadata.trained_on) if metadata else []
+
     @property
     def trained_on(self) -> list[TrainedOn]:
         """What the saved model was trained on, oldest first, one entry per training on a split, e.g. its split part and time intervals.
@@ -452,6 +449,10 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         return self._trained_on
 
     # -------Methods for backtesting only, defined only for better type hinting-------
+    def reset(self) -> None:
+        """Restores the model to its initial weights with a fresh training history, see BacktestModelMixin.reset()."""
+        raise self._backtest_only_error("reset()")
+
     def save(self) -> None:
         """Persists the trained model, see BacktestModelMixin.save()."""
         raise self._backtest_only_error("save()")
