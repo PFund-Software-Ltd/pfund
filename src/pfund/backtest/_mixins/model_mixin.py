@@ -358,8 +358,16 @@ class BacktestModelMixin(BacktestMixin):
         )
 
     @override
-    def _use_split(self, part: SplitPart, fold: FoldNum | None = None) -> None:
-        super()._use_split(part, fold)
+    def _use_split(
+        self,
+        part: SplitPart,
+        fold: FoldNum | None = None,
+        *,
+        _visited: set[int] | None = None,
+    ) -> None:
+        if _visited is not None and id(self) in _visited:
+            return
+        super()._use_split(part, fold, _visited=_visited)
         self._warn_if_in_sample((part, fold))
 
     def _warn_if_in_sample(

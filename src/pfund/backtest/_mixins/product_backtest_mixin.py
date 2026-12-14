@@ -761,7 +761,13 @@ class ProductBacktestMixin:
             if "volume" in df.columns
             else np.full(n, np.nan)
         )
-        date_arr = df.get_column("date").to_numpy()
+        date_col = df.get_column("date")
+        if date_col.null_count() > 0:
+            raise ValueError(
+                "null dates in the dataframe passed to backtest() — "
+                "every bar must have a valid date"
+            )
+        date_arr = date_col.to_numpy()
 
         # Group rows by combo once (O(n log n))
         positions_by_combo = _group_positions(
@@ -821,7 +827,11 @@ class ProductBacktestMixin:
             combo_dates = date_arr[pos]
             combo_close = close_arr[pos]
             num_rows = len(pos)
-            if num_rows > 1 and (combo_dates[1:] == combo_dates[:-1]).any():
+            if num_rows > 1 and not (combo_dates[1:] > combo_dates[:-1]).all():
+                if (combo_dates[1:] < combo_dates[:-1]).any():
+                    raise ValueError(
+                        f"{combo}: dates in the dataframe passed to backtest() must be sorted ascending"
+                    )
                 raise ValueError(
                     f"{combo}: duplicate dates in the dataframe passed to backtest() — "
                     "product backtesting requires one row per date per "

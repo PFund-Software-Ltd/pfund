@@ -230,6 +230,26 @@ class TestErrors:
         ):
             backtest(doubled)
 
+    def test_unsorted_dates_within_a_product(self):
+        df = make_df()
+        configure(df)
+        reversed_df = df.reverse()
+        with pytest.raises(
+            ValueError,
+            match="dates in the dataframe passed to backtest\\(\\) must be sorted ascending",
+        ):
+            backtest(reversed_df)
+
+    def test_null_dates_in_backtest_df(self):
+        df = make_df()
+        configure(df)
+        null_row = df.head(1).with_columns(pl.lit(None).cast(df.schema["date"]).alias("date"))
+        with_null = pl.concat([df, null_row])
+        with pytest.raises(
+            ValueError, match="null dates in the dataframe passed to backtest"
+        ):
+            backtest(with_null)
+
     def test_missing_row_in_the_middle_of_a_products_series(self):
         df = drop_rows(make_df(("BTC", "ETH")), "ETH", 2, 2)
         configure(df, "BTC")

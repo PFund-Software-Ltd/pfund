@@ -67,7 +67,7 @@ def _split_df_into_time_chunks(
 
 @contextmanager
 def _without_dfs(component: Component) -> Generator[None]:
-    """Temporarily detaches the dfs of the component tree, i.e. its data stores' dfs and store._df, children included.
+    """Temporarily detaches the dfs of the component DAG, i.e. its data stores' dfs, store._df, and _unsplit_trading_df, children included.
 
     Used around ray.put() in chunked backtesting: otherwise every Ray worker in flight holds a copy of the
     full dataset (~67MB per product-year of 1m bars, ~4GB at 1s), though a chunk task only uses its df_chunk.
@@ -75,12 +75,20 @@ def _without_dfs(component: Component) -> Generator[None]:
     i.e. a user's backtest() must use the df passed in, not self.data_df/self.df.
     The dfs are restored on exit.
     """
-    detached: list[tuple[Any, pl.DataFrame | None]] = []
+    detached_stores: list[tuple[Any, pl.DataFrame | None]] = []
+    detached_unsplit: list[tuple[BacktestMixin, pl.DataFrame | None]] = []
+    seen: set[int] = set()
 
     def _detach(comp: Component) -> None:
+        if id(comp) in seen:
+            return
+        seen.add(id(comp))
         for store in [comp.store, *comp.data_stores.values()]:
-            detached.append((store, store._df))
+            detached_stores.append((store, store._df))
             store._df = None
+        if isinstance(comp, BacktestMixin) and comp._unsplit_trading_df is not None:
+            detached_unsplit.append((comp, comp._unsplit_trading_df))
+            comp._unsplit_trading_df = None
         for child in comp.components:
             # components always run locally in backtesting, never as ActorProxy
             _detach(cast("Component", child))
@@ -89,8 +97,10 @@ def _without_dfs(component: Component) -> Generator[None]:
         _detach(component)
         yield
     finally:
-        for store, df in detached:
+        for store, df in detached_stores:
             store._df = df
+        for comp, df in detached_unsplit:
+            comp._unsplit_trading_df = df
 
 
 class BacktestStrategyMixin(BacktestMixin):

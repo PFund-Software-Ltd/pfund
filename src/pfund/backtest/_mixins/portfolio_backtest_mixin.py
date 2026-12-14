@@ -241,7 +241,13 @@ class PortfolioBacktestMixin:
             )
 
         close_arr = _to_float64(df.get_column("close"))
-        date_arr = df.get_column("date").to_numpy()
+        date_col = df.get_column("date")
+        if date_col.null_count() > 0:
+            raise ValueError(
+                "null dates in the dataframe passed to backtest() — "
+                "every bar must have a valid date"
+            )
+        date_arr = date_col.to_numpy()
 
         # Group rows by product once (O(n log n))
         positions_by_product = _group_positions(
@@ -314,8 +320,12 @@ class PortfolioBacktestMixin:
             product_dates = date_arr[pos]
             if (
                 len(product_dates) > 1
-                and (product_dates[1:] == product_dates[:-1]).any()
+                and not (product_dates[1:] > product_dates[:-1]).all()
             ):
+                if (product_dates[1:] < product_dates[:-1]).any():
+                    raise ValueError(
+                        f"{product}: dates in the dataframe passed to backtest() must be sorted ascending"
+                    )
                 raise ValueError(
                     f"{product}: duplicate dates in the dataframe passed to backtest() — "
                     "portfolio backtesting requires one row per (date, product)"

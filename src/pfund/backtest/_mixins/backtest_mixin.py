@@ -279,12 +279,23 @@ class BacktestMixin(ComponentMixin):
         assert split_data is not None
         return split_data
 
-    def _use_split(self, part: SplitPart, fold: FoldNum | None = None) -> None:
+    def _use_split(
+        self,
+        part: SplitPart,
+        fold: FoldNum | None = None,
+        *,
+        _visited: set[int] | None = None,
+    ) -> None:
         """Sets the trading df of this component and its children to their rows in one split part, so X (its features) holds that split.
 
         Internal, called by BacktestEngine.use_split(): the split is engine state,
         so a component never sits on a different split from its parent.
         """
+        if _visited is None:
+            _visited = set()
+        if id(self) in _visited:
+            return
+        _visited.add(id(self))
         # raises if the trading df is not ready, i.e. the engine hasn't been built yet
         trading_df = self._get_trading_df()
         split_df = self._take_split(trading_df, part, fold)
@@ -299,15 +310,20 @@ class BacktestMixin(ComponentMixin):
         )
         for component in self.components:
             # components always run locally in backtesting, never as ActorProxy
-            cast("BacktestMixin", component)._use_split(part, fold)
+            cast("BacktestMixin", component)._use_split(part, fold, _visited=_visited)
 
-    def _clear_split(self) -> None:
+    def _clear_split(self, *, _visited: set[int] | None = None) -> None:
         """Sets the trading df of this component and its children back to the whole data range, see _use_split()."""
+        if _visited is None:
+            _visited = set()
+        if id(self) in _visited:
+            return
+        _visited.add(id(self))
         if self._unsplit_trading_df is not None:
             self.store.set_df(self._unsplit_trading_df)
             self._unsplit_trading_df = None
         for component in self.components:
-            cast("BacktestMixin", component)._clear_split()
+            cast("BacktestMixin", component)._clear_split(_visited=_visited)
 
     @property
     def _source_file_path(self) -> Path:
@@ -348,6 +364,8 @@ class BacktestMixin(ComponentMixin):
     @override
     def _get_artifact_relative_path(self, artifact_type: ArtifactType) -> Path:
         rel_path = super()._get_artifact_relative_path(artifact_type)
+        # NOTE: ArtifactType.data shares one DuckLake dir per component, and is scoped per split
+        # in the DuckLake table key by PFundComponentDataHandler._create_dataset_key().
         if artifact_type in (ArtifactType.source, ArtifactType.data):
             return rel_path
         return self._get_split_relative_path() / rel_path
@@ -364,8 +382,8 @@ class BacktestMixin(ComponentMixin):
         component: ComponentT | ActorProxy[ComponentT],
         resolution: str,
         name: str,
-        df_form: Literal["wide", "long"],
-        load: bool | str | Path = True,
+        df_form: Literal["wide", "long"] | None = None,
+        load: bool | str | Path | None = None,
         # NOTE: ray args are ignored in backtesting, components always run locally
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
@@ -376,9 +394,9 @@ class BacktestMixin(ComponentMixin):
                 f"ray_actor_options and ray_kwargs are ignored in backtesting, {component.component_type} {name or component.name} will run locally"
             )
         if component.is_strategy():
-            from pfund.backtest._mixins.strategy_mixin import BacktestStrategyMixin
-
-            component = BacktestStrategyMixin._adopt(component)
+            raise NotImplementedError("Sub-strategies are not supported yet")
+            # from pfund.backtest._mixins.strategy_mixin import BacktestStrategyMixin
+            # component = BacktestStrategyMixin._adopt(component)
         elif component.is_model():
             from pfund.backtest._mixins.model_mixin import BacktestModelMixin
 

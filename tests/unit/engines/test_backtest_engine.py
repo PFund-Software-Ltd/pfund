@@ -204,6 +204,25 @@ class TestEngineAddTopLevelModelFeature:
         with pytest.raises(ValueError, match="cannot add a top-level model/feature"):
             engine.add_model(LinearRegression(), "1d")
 
+    def test_failed_add_model_cleans_up_dummy_strategy(self, engine: BacktestEngine):
+        with pytest.raises(TypeError, match="Unsupported model type"):
+            engine.add_model(object(), "5m")  # ty: ignore[invalid-argument-type]
+
+        assert _DummyStrategy.__name__ not in engine.strategies
+        # Adding a strategy afterwards works cleanly (no StopIteration from empty dummy)
+        strategy = engine.add_strategy(MyStrategy(), "1m", name="alpha")
+        assert engine.get_strategy("alpha") is strategy
+
+    def test_failed_add_model_does_not_lock_dummy_resolution(
+        self, engine: BacktestEngine
+    ):
+        with pytest.raises(TypeError, match="Unsupported model type"):
+            engine.add_model(object(), "5m")  # ty: ignore[invalid-argument-type]
+
+        # Retrying with a finer resolution succeeds because the dummy was cleaned up
+        model = engine.add_model(LinearRegression(), "1m", name="lr")
+        assert model.resolution == Resolution("1m")
+
 
 class TestComponentAddChildren:
     @pytest.fixture
@@ -231,16 +250,15 @@ class TestComponentAddChildren:
         assert strategy.models == {"LinearRegression": model}
         assert not _is_backtestee(model)
 
-    def test_substrategy_is_adopted_and_marked(self, strategy: MyStrategy):
+    def test_substrategy_is_rejected(self, strategy: MyStrategy):
         sub = MyStrategy()
 
-        added = strategy.add_strategy(sub, name="sub")
-
-        assert added is sub
-        assert isinstance(sub, BacktestStrategyMixin)
-        assert sub.is_substrategy()
-        assert strategy.strategies == {"sub": sub}
-        assert not _is_backtestee(sub)
+        with pytest.raises(
+            NotImplementedError,
+            match="Sub-strategies are not supported yet",
+        ):
+            strategy.add_strategy(sub, name="sub")
+        assert strategy.strategies == {}
 
     def test_grandchild_is_adopted(self, strategy: MyStrategy):
         parent = strategy.add_feature(MyFeature(), name="parent")
@@ -586,6 +604,33 @@ class TestWithoutDfs:
             raise RuntimeError("boom")
 
         assert all(store._df is df for store, df in zip(stores, dfs, strict=True))
+
+    def test_diamond_dag_preserves_shared_component_dfs_and_detaches_unsplit(
+        self, engine: BacktestEngine
+    ):
+        strategy = engine.add_strategy(MyStrategy(), "1d", name="alpha")
+        shared_feat = strategy.add_feature(MyFeature(), name="shared")
+        model = strategy.add_model(LinearRegression(), name="lr")
+        model.add_feature(shared_feat)
+
+        components = (strategy, model, shared_feat)
+        stores = self._stores(*components)
+        dfs = [_wide_df(i + 1) for i in range(len(stores))]
+        for store, df in zip(stores, dfs, strict=True):
+            store._df = df
+        unsplit_dfs = [_wide_df(10 + i) for i in range(len(components))]
+        for comp, df in zip(components, unsplit_dfs, strict=True):
+            comp._unsplit_trading_df = df
+
+        with _without_dfs(strategy):
+            assert all(store._df is None for store in stores)
+            assert all(comp._unsplit_trading_df is None for comp in components)
+
+        assert all(store._df is df for store, df in zip(stores, dfs, strict=True))
+        assert all(
+            comp._unsplit_trading_df is df
+            for comp, df in zip(components, unsplit_dfs, strict=True)
+        )
 
 
 def _backtested(df: pl.DataFrame) -> pl.DataFrame:
@@ -1048,6 +1093,32 @@ class TestUseSplit:
         assert split_model._get_trading_df().get_column("x").to_list() == list(
             range(10)
         )
+
+    def test_use_split_visits_shared_component_only_once(
+        self, split_engine: BacktestEngine, mocker: MockerFixture
+    ):
+        strategy = split_engine.add_strategy(MyStrategy(), "1d", name="alpha")
+        shared_feat = strategy.add_feature(MyFeature(), name="shared")
+        model = strategy.add_model(LinearRegression(), name="lr")
+        model.add_feature(shared_feat)
+        split_df = pl.DataFrame({"date": SPLIT_DATES, "x": list(range(10))})
+        for comp in (strategy, model, shared_feat):
+            comp.store.set_df(split_df)
+            comp._is_built = True
+        split_engine._is_built = True
+
+        warn_spy = mocker.spy(shared_feat.logger, "warning")
+        split_engine.use_split("train")
+
+        shared_warnings = [
+            c
+            for c in warn_spy.call_args_list
+            if "shared.X now only holds" in str(c.args[0])
+        ]
+        assert len(shared_warnings) == 1
+        assert len(shared_feat.X) == 7
+        split_engine.clear_split()
+        assert len(shared_feat._get_trading_df()) == 10
 
     def test_switching_splits_maps_on_the_whole_range(
         self, split_engine: BacktestEngine, split_model: Any

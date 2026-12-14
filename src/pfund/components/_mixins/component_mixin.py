@@ -3,8 +3,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import polars as pl
     from pfund_blocks.datas import BarData, BaseData, MarketData
     from pfund_blocks.entities.products.product_base import BaseProduct
@@ -18,6 +16,8 @@ if TYPE_CHECKING:
         ComponentName,
     )
 
+
+from pathlib import Path
 
 from pfund_blocks.enums import DataCategory
 from pfund_blocks.resolution import Resolution
@@ -194,15 +194,17 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         component: ComponentT | ActorProxy[ComponentT],
         resolution: str,
         name: str,
-        df_form: Literal["wide", "long"],
-        load: bool | str | Path = True,
+        df_form: Literal["wide", "long"] | None = None,
+        load: bool | str | Path | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
     ) -> ComponentT | ActorProxy[ComponentT]:
         """Adds a model component to the current component.
         A model component is a model or feature.
         Args:
-            df_form: DataFrame layout used by this component.
+            df_form: DataFrame layout used by this component. Defaults to "wide"
+                when hydrating a new component; inherits the existing value when
+                re-adding an already-added component.
             ray_kwargs: kwargs for ray actor, e.g. num_cpus
             ray_actor_options:
                 Options for Ray actor.
@@ -235,6 +237,13 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                     f"{component.component_type} '{component.name}' belongs to another engine "
                     + "and cannot be shared across engines"
                 )
+            if component is self or any(
+                uid == self._uid for _, uid in component._get_descendants()
+            ):
+                raise ValueError(
+                    f"cannot add {component.component_type} '{component.name}' to '{self.name}': "
+                    + "would create a cycle in the component graph"
+                )
             if name and name != component.name:
                 raise ValueError(
                     f"{component.component_type} '{component.name}' is already added with name "
@@ -245,6 +254,23 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                     f"{component.component_type} '{component.name}' is already added with resolution "
                     + f"{component.resolution!r}, cannot re-add with resolution {Resolution(resolution)!r}"
                 )
+            if df_form is not None and df_form != component.df_form:
+                raise ValueError(
+                    f"{component.component_type} '{component.name}' is already added with df_form "
+                    + f"{component.df_form!r}, cannot re-add with df_form {df_form!r}"
+                )
+            if component_type == ComponentType.model and load is not None:
+                existing_load = cast("BaseModel", component)._load_path
+                is_same_load = (
+                    (type(load) is type(existing_load) and load == existing_load)
+                    if isinstance(load, bool) or isinstance(existing_load, bool)
+                    else Path(load) == Path(existing_load)
+                )
+                if not is_same_load:
+                    raise ValueError(
+                        f"{component.component_type} '{component.name}' is already added with load="
+                        + f"{existing_load!r}, cannot re-add with load={load!r}"
+                    )
             if ray_kwargs:
                 raise ValueError(
                     f"{component.component_type} '{component.name}' is already added as a local component "
@@ -273,12 +299,16 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             )
 
         if not is_proxy and not is_hydrated_local:
+            resolved_df_form: Literal["wide", "long"] = (
+                "wide" if df_form is None else df_form
+            )
+            resolved_load: bool | str | Path = True if load is None else load
             if ray_kwargs:
                 component = ActorProxy(
                     component,
                     name=component_name,
                     resolution=component_resolution,
-                    df_form=df_form,
+                    df_form=resolved_df_form,
                     component_type=component_type,
                     engine_context=self.context,
                     ray_actor_options=ray_actor_options,
@@ -290,7 +320,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                 run_mode=RunMode.REMOTE if ray_kwargs else RunMode.LOCAL,
                 resolution=component_resolution,
                 engine_context=self.context,
-                df_form=df_form,
+                df_form=resolved_df_form,
                 # NOTE: only strategies accept is_substrategy, see BaseStrategy._hydrate
                 **(
                     {"is_substrategy": True}
@@ -298,7 +328,11 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                     else {}
                 ),
                 # NOTE: only models accept load, see BaseModel._hydrate
-                **({"load": load} if component_type == ComponentType.model else {}),
+                **(
+                    {"load": resolved_load}
+                    if component_type == ComponentType.model
+                    else {}
+                ),
             )
 
         cast("dict[str, Any]", components)[component.name] = component
@@ -333,8 +367,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         model: ActorProxy[ModelT],
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
-        load: bool | str | Path = True,
+        df_form: Literal["wide", "long"] | None = None,
+        load: bool | str | Path | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
     ) -> ActorProxy[ModelT]: ...
@@ -346,8 +380,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         model: ModelT,
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
-        load: bool | str | Path = True,
+        df_form: Literal["wide", "long"] | None = None,
+        load: bool | str | Path | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: float,
@@ -361,8 +395,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         model: ModelT,
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
-        load: bool | str | Path = True,
+        df_form: Literal["wide", "long"] | None = None,
+        load: bool | str | Path | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: None = None,
@@ -376,8 +410,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         model: UnderlyingModel,
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
-        load: bool | str | Path = True,
+        df_form: Literal["wide", "long"] | None = None,
+        load: bool | str | Path | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: float,
@@ -391,8 +425,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         model: UnderlyingModel,
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
-        load: bool | str | Path = True,
+        df_form: Literal["wide", "long"] | None = None,
+        load: bool | str | Path | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: None = None,
@@ -404,8 +438,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         model: ModelT | ActorProxy[ModelT] | UnderlyingModel,
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
-        load: bool | str | Path = True,
+        df_form: Literal["wide", "long"] | None = None,
+        load: bool | str | Path | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
     ) -> ModelT | ActorProxy[ModelT] | BaseModel:
@@ -417,10 +451,13 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             resolution: Resolution at which the model runs. Inherits this
                 component's resolution when omitted.
             name: Optional name for the model.
-            df_form: DataFrame layout used by the model.
+            df_form: DataFrame layout used by the model. Defaults to "wide" for
+                a new model, or inherits the existing value when re-adding a shared model.
             load: Whether to auto-load saved weights during build (True), skip
                 auto-loading (False), or load from an explicit artifact_path.
-                False is backtesting-only. Ignored if ``model`` is already an ActorProxy.
+                Defaults to True for a new model, or inherits the existing value
+                when re-adding a shared model. False is backtesting-only.
+                Ignored if ``model`` is already an ActorProxy.
             ray_actor_options: Options passed to the Ray actor.
             ray_kwargs: Ray actor constructor arguments. Providing these runs the
                 model remotely.
@@ -460,7 +497,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         feature: ActorProxy[FeatureT],
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
+        df_form: Literal["wide", "long"] | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
     ) -> ActorProxy[FeatureT]: ...
@@ -472,7 +509,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         feature: FeatureT,
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
+        df_form: Literal["wide", "long"] | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: float,
@@ -486,7 +523,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         feature: FeatureT,
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
+        df_form: Literal["wide", "long"] | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         *,
         num_cpus: None = None,
@@ -498,7 +535,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         feature: FeatureT | ActorProxy[FeatureT],
         resolution: str = "",
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
+        df_form: Literal["wide", "long"] | None = None,
         ray_actor_options: dict[str, Any] | None = None,
         **ray_kwargs: Any,
     ) -> FeatureT | ActorProxy[FeatureT]:
@@ -509,7 +546,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             resolution: Resolution at which the feature runs. Inherits this
                 component's resolution when omitted.
             name: Optional name for the feature.
-            df_form: DataFrame layout used by the feature.
+            df_form: DataFrame layout used by the feature. Defaults to "wide" for
+                a new feature, or inherits the existing value when re-adding a shared feature.
             ray_actor_options: Options passed to the Ray actor.
             ray_kwargs: Ray actor constructor arguments. Providing these runs the
                 feature remotely.

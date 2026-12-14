@@ -252,6 +252,26 @@ class TestErrors:
         ):
             Mixin.backtest(doubled)
 
+    def test_unsorted_dates_within_a_combo(self):
+        df = make_df()
+        configure(df)
+        reversed_df = df.reverse()
+        with pytest.raises(
+            ValueError,
+            match="dates in the dataframe passed to backtest\\(\\) must be sorted ascending",
+        ):
+            Mixin.backtest(reversed_df)
+
+    def test_null_dates_in_backtest_df(self):
+        df = make_df()
+        configure(df)
+        null_row = df.head(1).with_columns(pl.lit(None).cast(df.schema["date"]).alias("date"))
+        with_null = pl.concat([df, null_row])
+        with pytest.raises(
+            ValueError, match="null dates in the dataframe passed to backtest"
+        ):
+            Mixin.backtest(with_null)
+
     @pytest.mark.parametrize("quantity", [0, -1, -0.5])
     def test_non_positive_scalar_order_quantity(self, quantity: float):
         df = make_df()

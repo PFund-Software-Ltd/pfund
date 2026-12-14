@@ -140,7 +140,9 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         """
         from pfund.backtest._mixins.strategy_mixin import BacktestStrategyMixin
 
-        if dummy_strategy := self._get_dummy_strategy():
+        if (dummy_strategy := self._get_dummy_strategy()) and (
+            dummy_strategy.models or dummy_strategy.features
+        ):
             raise Exception(
                 f"{next(iter({**dummy_strategy.models, **dummy_strategy.features}))} is already being backtested, "
                 + "cannot add a strategy to the engine. "
@@ -286,20 +288,24 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         Returns:
             The model configured for backtesting.
         """
-        dummy_strategy = self._get_dummy_strategy() or self._create_dummy_strategy(
-            resolution
-        )
         self._assert_no_component_in_dummy_strategy()
-        model = cast(
-            "ModelT",
-            dummy_strategy.add_model(
-                model=model,
-                resolution=resolution,
-                name=name,
-                df_form=df_form,
-                load=False,
-            ),
-        )
+        existing_dummy = self._get_dummy_strategy()
+        dummy_strategy = existing_dummy or self._create_dummy_strategy(resolution)
+        try:
+            model = cast(
+                "ModelT",
+                dummy_strategy.add_model(
+                    model=model,
+                    resolution=resolution,
+                    name=name,
+                    df_form=df_form,
+                    load=False,
+                ),
+            )
+        except Exception:
+            if existing_dummy is None:
+                self._strategies.pop(self._dummy_strategy_name, None)
+            raise
         cast("BacktestMixin", model).set_as_backtestee()
         return model
 
@@ -324,16 +330,20 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         Returns:
             The feature configured for backtesting.
         """
-        dummy_strategy = self._get_dummy_strategy() or self._create_dummy_strategy(
-            resolution
-        )
         self._assert_no_component_in_dummy_strategy()
-        feature = dummy_strategy.add_feature(
-            feature=feature,
-            resolution=resolution,
-            name=name,
-            df_form=df_form,
-        )
+        existing_dummy = self._get_dummy_strategy()
+        dummy_strategy = existing_dummy or self._create_dummy_strategy(resolution)
+        try:
+            feature = dummy_strategy.add_feature(
+                feature=feature,
+                resolution=resolution,
+                name=name,
+                df_form=df_form,
+            )
+        except Exception:
+            if existing_dummy is None:
+                self._strategies.pop(self._dummy_strategy_name, None)
+            raise
         cast("BacktestMixin", feature).set_as_backtestee()
         return feature
 

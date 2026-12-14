@@ -267,13 +267,14 @@ class TestComponentAddLocal:
     ):
         other = engine.add_strategy(MyStrategy(), "1m", name="other")
         feature = MyFeature()
-        strategy.add_feature(feature, "5m", name="ema")
+        strategy.add_feature(feature, "5m", name="ema", df_form="long")
 
         added = other.add_feature(feature)
 
         assert added is feature
         assert other.features == {"ema": feature}
         assert feature.resolution == Resolution("5m")
+        assert feature.df_form == "long"
 
     def test_shared_local_feature_rejects_conflicting_config(
         self, engine: TradeEngine, strategy: MyStrategy
@@ -281,18 +282,50 @@ class TestComponentAddLocal:
         other = engine.add_strategy(MyStrategy(), "1m", name="other")
         coarse = engine.add_strategy(MyStrategy(), "1d", name="coarse")
         feature = MyFeature()
-        strategy.add_feature(feature, "5m", name="ema")
+        strategy.add_feature(feature, "5m", name="ema", df_form="long")
 
         with pytest.raises(ValueError, match="already added with name"):
             other.add_feature(feature, name="different")
         with pytest.raises(ValueError, match="already added with resolution"):
             other.add_feature(feature, "15m")
+        with pytest.raises(ValueError, match="already added with df_form"):
+            other.add_feature(feature, df_form="wide")
         with pytest.raises(
             ValueError, match="cannot be converted to a remote Ray actor"
         ):
             other.add_feature(feature, num_cpus=1)
         with pytest.raises(ValueError, match="is finer than parent"):
             coarse.add_feature(feature)
+
+    def test_shared_local_model_checks_load_and_inherits_when_omitted(
+        self, engine: TradeEngine, strategy: MyStrategy
+    ):
+        other = engine.add_strategy(MyStrategy(), "1m", name="other")
+        model = MyModel(LinearRegression())
+        strategy.add_model(
+            model, "5m", name="clf", df_form="long", load="split=721_1d/train/model.bin"
+        )
+
+        with pytest.raises(ValueError, match="already added with load="):
+            other.add_model(model, load=True)
+        with pytest.raises(ValueError, match="already added with load="):
+            other.add_model(model, load="split=721_1d/trainval/model.bin")
+
+        # omitting load/df_form inherits the existing configuration
+        added = other.add_model(model)
+        assert added is model
+        assert other.models == {"clf": model}
+
+    def test_component_graph_rejects_cycles(self, strategy: MyStrategy):
+        a = strategy.add_feature(MyFeature(), name="a")
+        assert a is not None
+        b = a.add_feature(MyFeature(), name="b")
+        assert b is not None
+
+        with pytest.raises(ValueError, match="would create a cycle"):
+            a.add_feature(a)
+        with pytest.raises(ValueError, match="would create a cycle"):
+            b.add_feature(a)
 
 
 class TestComponentAddSubStrategy:
@@ -530,8 +563,8 @@ class TestAddThroughProxyParent:
             model=model,
             resolution="",
             name="lr",
-            df_form="wide",
-            load=True,
+            df_form=None,
+            load=None,
             ray_actor_options=None,
         )
 
