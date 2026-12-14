@@ -378,9 +378,8 @@ class ArtifactMixin:
                 name
                 for name in metadata.child_signal_digests.keys()
                 | current_child_digests.keys()
-                if name not in metadata.child_signal_digests
-                or name not in current_child_digests
-                or metadata.child_signal_digests[name] != current_child_digests[name]
+                if metadata.child_signal_digests.get(name)
+                != current_child_digests.get(name)
             )
             return f"its child component(s) {changed} signals have changed"
         return None

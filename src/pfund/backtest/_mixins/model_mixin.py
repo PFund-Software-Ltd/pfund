@@ -130,22 +130,7 @@ class BacktestModelMixin(BacktestMixin):
         if split is not None:
             if artifact_path is not None:
                 raise ValueError("pass only one of artifact_path and split")
-            part, fold = (split, None) if isinstance(split, str) else split
-            part, fold = self.dataset_splits.normalize_split(part, fold)
-            if part not in ("train", "trainval"):
-                raise ValueError(
-                    f"a model is only saved under 'train' or 'trainval', got split={split!r}"
-                )
-            num_folds = self.dataset_splits.num_folds
-            is_valid_fold = (
-                fold is None if part == "trainval" else fold in range(num_folds)
-            )
-            if not is_valid_fold:
-                expected = (
-                    "no fold" if part == "trainval" else f"a fold in 0..{num_folds - 1}"
-                )
-                raise ValueError(f"{part!r} takes {expected}, got split={split!r}")
-            slot = (part, fold)
+            slot = self._resolve_model_split(split)
             artifact_path = self._get_model_path(slot)
         is_loading_without_split = (
             artifact_path is None and self.context._active_split is None
@@ -204,6 +189,31 @@ class BacktestModelMixin(BacktestMixin):
             current.run,
         )
 
+    def _resolve_model_split(
+        self, split: SplitPart | tuple[SplitPart, FoldNum | None]
+    ) -> tuple[SplitPart, FoldNum | None]:
+        """Normalizes and validates a `split=` arg for loading a saved model ('train' or 'trainval')."""
+        part, fold = (split, None) if isinstance(split, str) else split
+        part, fold = self.dataset_splits.normalize_split(part, fold)
+        if part not in ("train", "trainval"):
+            raise ValueError(
+                f"a model is only saved under 'train' or 'trainval', got split={split!r}"
+            )
+        num_folds = self.dataset_splits.num_folds
+        is_valid_fold = fold is None if part == "trainval" else fold in range(num_folds)
+        if not is_valid_fold:
+            expected = (
+                "no fold" if part == "trainval" else f"a fold in 0..{num_folds - 1}"
+            )
+            raise ValueError(f"{part!r} takes {expected}, got split={split!r}")
+        return part, fold
+
+    def _format_split(self, split: tuple[SplitPart, FoldNum | None]) -> str:
+        """Formats a split for user-facing messages, hiding fold 0 under holdout."""
+        part, fold = split
+        show_fold = fold is not None and not self.dataset_splits.is_holdout
+        return f"{part!r} (fold {fold})" if show_fold else repr(part)
+
     def _get_model_path(self, split: tuple[SplitPart, FoldNum | None]) -> Path:
         """Where the model saved under `split` of the current data setup is stored, whether or not it exists."""
         current_path = self._get_artifact_location(ArtifactType.model)
@@ -252,6 +262,22 @@ class BacktestModelMixin(BacktestMixin):
                 + f"retrain and save it, or pass {loader} to use it anyway"
             )
 
+    def _assert_slot_valid(
+        self,
+        slot: tuple[SplitPart, FoldNum | None],
+        artifact_path: str | Path,
+        metadata: ModelArtifactMetadata | None,
+        *,
+        artifact_kind: Literal["model", "checkpoint"] = "model",
+    ) -> None:
+        """Checks a slot-loaded model or checkpoint before restoring weights: trained_on and child signals."""
+        self._assert_slot_trained_on(
+            slot, artifact_path, metadata, artifact_kind=artifact_kind
+        )
+        cast("BaseModel", self)._assert_child_signals_match(
+            metadata, artifact_kind=artifact_kind, artifact_path=artifact_path
+        )
+
     def _load_from_slot(
         self, slot: tuple[SplitPart, FoldNum | None], artifact_path: str | Path
     ) -> None:
@@ -264,12 +290,7 @@ class BacktestModelMixin(BacktestMixin):
             include_metadata=True,
         )
         metadata = cast("ModelArtifactMetadata | None", metadata)
-        self._assert_slot_trained_on(
-            slot, artifact_path, metadata, artifact_kind="model"
-        )
-        model._assert_child_signals_match(
-            metadata, artifact_kind="model", artifact_path=artifact_path
-        )
+        self._assert_slot_valid(slot, artifact_path, metadata, artifact_kind="model")
         model._restore_saved_model(data, metadata)
 
     def _find_trained_split(
@@ -299,11 +320,6 @@ class BacktestModelMixin(BacktestMixin):
             if self._get_model_path(loadable_split).exists():
                 return loadable_split
 
-        def _format(split: tuple[SplitPart, FoldNum | None]) -> str:
-            part, fold = split
-            show_fold = fold is not None and not self.dataset_splits.is_holdout
-            return f"{part!r} (fold {fold})" if show_fold else repr(part)
-
         saveable_splits: list[tuple[SplitPart, FoldNum | None]] = [
             *(("train", k) for k in range(self.dataset_splits.num_folds)),
             ("trainval", None),
@@ -318,14 +334,15 @@ class BacktestModelMixin(BacktestMixin):
         split_dir = split_parts[0]
         run_name = self._get_model_path(split).parents[len(split_parts) + 2].name
         trained = (
-            "found models trained on " + ", ".join(map(_format, trained_splits))
+            "found models trained on "
+            + ", ".join(map(self._format_split, trained_splits))
             if trained_splits
             else f"found no trained model in run '{run_name}' under {split_dir}: it was never saved, "
             + "or saved in another run or under other dataset_splits, find it with `pfund model list`"
         )
         raise FileNotFoundError(
-            f"'{self.name}' under engine.use_split({_format(split)}) loads a model trained on "
-            + " or ".join(map(_format, loadable_splits))
+            f"'{self.name}' under engine.use_split({self._format_split(split)}) loads a model trained on "
+            + " or ".join(map(self._format_split, loadable_splits))
             + f", none is saved; {trained}, or pass model.load(split=...) or model.load(artifact_path=...)"
         )
 
@@ -391,6 +408,47 @@ class BacktestModelMixin(BacktestMixin):
             ),
         )
 
+    def _save_model_artifact(
+        self,
+        artifact_type: Literal[ArtifactType.model, ArtifactType.checkpoint],
+        *,
+        checkpoint: dict[str, Any] | None = None,
+        checkpoint_step: int | None = None,
+    ) -> None:
+        """Validates child signals and trained_on, writes the model or checkpoint artifact, and updates weight state."""
+        model = cast("BaseModel", self)
+        is_model_artifact = artifact_type == ArtifactType.model
+        self._assert_child_signals_saved("model" if is_model_artifact else "checkpoint")
+        if is_model_artifact:
+            artifact = model._encode()
+            weights_sha256 = model._weights_sha256(artifact)
+        else:
+            artifact = None
+            weights_sha256 = model._weights_sha256()
+        # raises if the split is missing or val/test, before anything is written
+        trained_on = self._resolve_trained_on_for_save(weights_sha256=weights_sha256)
+        previous_trained_on = model._trained_on
+        model._trained_on = trained_on
+        try:
+            encoded: bytes = (
+                artifact
+                if artifact is not None
+                # _encode_checkpoint is optional, defined only by models that support checkpoints (e.g. PyTorchModel)
+                else cast("Any", self)._encode_checkpoint(checkpoint)
+            )
+            self._feed.save_artifact(
+                model,
+                artifact_type,
+                checkpoint_step=checkpoint_step,
+                artifact=encoded,
+            )
+        except Exception:
+            model._trained_on = previous_trained_on
+            raise
+        model._record_saved_weights(weights_sha256, is_model_artifact=is_model_artifact)
+        self._loaded_from_other_run = False
+        self._log_artifact(artifact_type, checkpoint_step=checkpoint_step)
+
     def save(self) -> None:
         """Persists the trained model, stamped with what it was trained on, see _resolve_trained_on_for_save().
 
@@ -400,22 +458,7 @@ class BacktestModelMixin(BacktestMixin):
         Saved with its weights unchanged, e.g. under another data selection,
         it keeps its trained_on: it wasn't trained on the current split.
         """
-        model = cast("BaseModel", self)
-        self._assert_child_signals_saved("model")
-        artifact = model._encode()
-        weights_sha256 = model._weights_sha256(artifact)
-        # raises if the split is missing or val/test, before anything is written
-        trained_on = self._resolve_trained_on_for_save(weights_sha256=weights_sha256)
-        previous_trained_on = self._trained_on
-        self._trained_on = trained_on
-        try:
-            self._feed.save_artifact(model, ArtifactType.model, artifact=artifact)
-        except Exception:
-            self._trained_on = previous_trained_on
-            raise
-        model._record_saved_weights(weights_sha256, is_model_artifact=True)
-        self._loaded_from_other_run = False
-        self._log_artifact(ArtifactType.model)
+        self._save_model_artifact(ArtifactType.model)
 
     def _resolve_trained_on_for_save(
         self, *, weights_sha256: str | None = None
@@ -465,8 +508,7 @@ class BacktestModelMixin(BacktestMixin):
                 + "or load a model from another run via artifact_path for incremental training"
             )
             raise RuntimeError(
-                f"cannot save '{self.name}' trained on {part!r}"
-                + (f" (fold {fold})" if fold is not None else "")
+                f"cannot save '{self.name}' trained on {self._format_split((part, fold))}"
                 + f" on top of what it was already trained on ({trained_on[-1]}): "
                 + f"{reason}; {hint}"
             )
@@ -536,16 +578,11 @@ class BacktestModelMixin(BacktestMixin):
             resolved_path = self._get_artifact_location(
                 ArtifactType.checkpoint, checkpoint_step=step
             )
-            self._assert_slot_trained_on(
+            self._assert_slot_valid(
                 self.active_split,
                 resolved_path,
                 metadata,
                 artifact_kind="checkpoint",
-            )
-            model._assert_child_signals_match(
-                metadata,
-                artifact_kind="checkpoint",
-                artifact_path=resolved_path,
             )
         # warn only, like BaseModel.load(): the user decides whether to resume from it
         if reason := self._get_stale_reason(metadata):
@@ -577,24 +614,6 @@ class BacktestModelMixin(BacktestMixin):
             raise NotImplementedError(
                 "save_checkpoint is not implemented for this model"
             )
-        model = cast("BaseModel", self)
-        self._assert_child_signals_saved("checkpoint")
-        weights_sha256 = model._weights_sha256()
-        # a checkpoint is saved while training on the current split, after what the model was already trained on
-        trained_on = self._resolve_trained_on_for_save(weights_sha256=weights_sha256)
-        previous_trained_on = self._trained_on
-        self._trained_on = trained_on
-        try:
-            self._feed.save_artifact(
-                model,
-                ArtifactType.checkpoint,
-                checkpoint_step=step,
-                # _encode_checkpoint is optional, defined only by models that support checkpoints (e.g. PyTorchModel)
-                artifact=cast("Any", self)._encode_checkpoint(checkpoint),
-            )
-        except Exception:
-            self._trained_on = previous_trained_on
-            raise
-        model._record_saved_weights(weights_sha256, is_model_artifact=False)
-        self._loaded_from_other_run = False
-        self._log_artifact(ArtifactType.checkpoint, checkpoint_step=step)
+        self._save_model_artifact(
+            ArtifactType.checkpoint, checkpoint=checkpoint, checkpoint_step=step
+        )
