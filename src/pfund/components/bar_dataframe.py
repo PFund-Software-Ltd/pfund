@@ -16,7 +16,10 @@ These operations are stateless. Callers must pass the spine explicitly.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    import polars as pl
 
 from datetime import timedelta
 
@@ -626,6 +629,19 @@ def _align_asof(
         strategy="backward",
     )
     return aligned.select(KEY_COLS + value_cols).sort(KEY_COLS)
+
+
+def tail_bars(df: pl.DataFrame, window_size: int) -> pl.DataFrame:
+    """Returns the last `window_size` bars per (product, resolution) in long form,
+    or the last `window_size` rows in wide form (1 row per timestamp).
+    """
+    import polars as pl
+
+    if window_size < 0:
+        raise ValueError(f"window_size must be non-negative, got {window_size}")
+    if all(col in df.columns for col in PIVOT_COLS):
+        return df.filter(pl.int_range(pl.len(), 0, -1).over(PIVOT_COLS) <= window_size)
+    return df.tail(window_size)
 
 
 def _temporary_col(

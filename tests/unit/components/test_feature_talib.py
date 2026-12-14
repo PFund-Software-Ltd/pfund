@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from unittest.mock import Mock
@@ -195,3 +195,116 @@ class TestTransform:
         signals = indicator.to_signals(indicator.transform(X))
         assert set(signals) == {"macd", "macdsignal", "macdhist"}
         assert all(len(value) == len(CLOSE) for value in signals.values())
+
+    def test_multi_product_long_single_output_matches_single_product_runs(self):
+        btc_close = [100.0, 102.0, 104.0, 108.0, 110.0, 112.0]
+        eth_close = [2000.0, 2050.0, 1950.0, 2100.0, 2150.0, 2200.0]
+        btc_df = pl.DataFrame(
+            {
+                "product": ["BTC"] * len(btc_close),
+                "resolution": ["5_MINUTE"] * len(btc_close),
+                "close": btc_close,
+            }
+        )
+        eth_df = pl.DataFrame(
+            {
+                "product": ["ETH"] * len(eth_close),
+                "resolution": ["5_MINUTE"] * len(eth_close),
+                "close": eth_close,
+            }
+        )
+        # Interleave BTC and ETH rows like a date-sorted long bar dataframe
+        combined = pl.concat(
+            [
+                pl.DataFrame(
+                    {
+                        "product": ["BTC", "ETH"],
+                        "resolution": ["5_MINUTE", "5_MINUTE"],
+                        "close": [b, e],
+                    }
+                )
+                for b, e in zip(btc_close, eth_close, strict=True)
+            ]
+        )
+
+        indicator = Indicator(talib.SMA, timeperiod=3)
+        expected_btc = indicator.transform(btc_df)
+        expected_eth = indicator.transform(eth_df)
+        actual = indicator.transform(combined)
+
+        assert isinstance(actual, pl.Series)
+        assert isinstance(expected_btc, pl.Series)
+        assert isinstance(expected_eth, pl.Series)
+        out = combined.with_columns(actual.alias("sma"))
+        np.testing.assert_allclose(
+            out.filter(pl.col("product") == "BTC")["sma"].to_numpy(),
+            expected_btc.to_numpy(),
+            equal_nan=True,
+        )
+        np.testing.assert_allclose(
+            out.filter(pl.col("product") == "ETH")["sma"].to_numpy(),
+            expected_eth.to_numpy(),
+            equal_nan=True,
+        )
+
+    def test_multi_product_long_multi_output_matches_single_product_runs(self):
+        btc_close = [100.0, 102.0, 101.0, 105.0, 108.0, 107.0, 110.0]
+        eth_close = [2000.0, 1980.0, 2030.0, 2010.0, 2090.0, 2120.0, 2080.0]
+        btc_df = pl.DataFrame(
+            {
+                "product": ["BTC"] * len(btc_close),
+                "resolution": ["5_MINUTE"] * len(btc_close),
+                "close": btc_close,
+            }
+        )
+        eth_df = pl.DataFrame(
+            {
+                "product": ["ETH"] * len(eth_close),
+                "resolution": ["5_MINUTE"] * len(eth_close),
+                "close": eth_close,
+            }
+        )
+        combined = pl.concat(
+            [
+                pl.DataFrame(
+                    {
+                        "product": ["BTC", "ETH"],
+                        "resolution": ["5_MINUTE", "5_MINUTE"],
+                        "close": [b, e],
+                    }
+                )
+                for b, e in zip(btc_close, eth_close, strict=True)
+            ]
+        )
+
+        indicator = Indicator(talib.MACD, fastperiod=2, slowperiod=3, signalperiod=2)
+        # MACD has several outputs, so transform() returns a dict of pl.Series
+        expected_btc = cast("dict[str, pl.Series]", indicator.transform(btc_df))
+        expected_eth = cast("dict[str, pl.Series]", indicator.transform(eth_df))
+        actual = cast("dict[str, pl.Series]", indicator.transform(combined))
+
+        assert isinstance(actual, dict)
+        assert isinstance(expected_btc, dict)
+        assert isinstance(expected_eth, dict)
+        out = combined.with_columns([s.alias(col) for col, s in actual.items()])
+        for col in ("macd", "macdsignal", "macdhist"):
+            np.testing.assert_allclose(
+                out.filter(pl.col("product") == "BTC")[col].to_numpy(),
+                expected_btc[col].to_numpy(),
+                equal_nan=True,
+            )
+            np.testing.assert_allclose(
+                out.filter(pl.col("product") == "ETH")[col].to_numpy(),
+                expected_eth[col].to_numpy(),
+                equal_nan=True,
+            )
+
+
+@pytest.mark.usefixtures("logger")
+class TestDfFormValidation:
+    def test_wide_df_form_is_rejected(self):
+        with pytest.raises(ValueError, match="df_form='long'"):
+            Indicator(talib.SMA)._hydrate(df_form="wide")
+
+    def test_long_df_form_is_accepted(self):
+        Indicator(talib.SMA, price="close", timeperiod=3)._hydrate(df_form="long")

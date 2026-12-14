@@ -42,6 +42,7 @@ class ActorProxy[ComponentT: Component]:
         # Adding a component must not cost a process: the actor is created on
         # first use, so a component tree can be built or loaded without running it.
         self._component = component
+        self._uid: str = component._uid
         self._ray_actor_options = ray_actor_options
         self._ray_kwargs = ray_kwargs
         self._actor: ActorHandle[ComponentT] | None = None

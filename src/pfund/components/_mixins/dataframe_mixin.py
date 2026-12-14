@@ -22,6 +22,7 @@ from pfund.components.bar_dataframe import (
     long_bar_df_to_wide,
     pivot_long_to_wide,
     reorder_key_cols,
+    tail_bars,
     validate_spine_df,
 )
 from pfund.enums import ArtifactType
@@ -205,14 +206,14 @@ class DataFrameMixin(ComponentBaseMixin):
                 df = (
                     merged_data_df
                     if window_size is None
-                    else merged_data_df.tail(window_size)
+                    else tail_bars(merged_data_df, window_size)
                 )
         elif kind in ("features", "signals", "trading"):
             df = self.store.get_df(kind=kind, window_size=window_size)
         elif kind == "full":
             df = self._build_full_df()
             if window_size is not None:
-                df = df.tail(window_size)
+                df = tail_bars(df, window_size)
         else:
             raise ValueError(f"Invalid {kind=} for component {self.name}")
         return df

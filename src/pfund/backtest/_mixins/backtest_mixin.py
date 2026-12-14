@@ -333,6 +333,12 @@ class BacktestMixin(ComponentMixin):
         return self._get_split_relative_path() / rel_path
 
     @override
+    def _assert_load_false_allowed(self, model_name: str) -> None:
+        # the backtestee is loaded after engine.run(), a child's load=False is checked at build,
+        # see BacktestModelMixin._materialize()
+        pass
+
+    @override
     def _add_component[ComponentT: Component](
         self,
         component: ComponentT | ActorProxy[ComponentT],

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 import copy
 import datetime
 import logging
+import uuid
 from functools import cached_property
 from pathlib import Path
 
@@ -87,6 +88,8 @@ class ComponentBaseMixin:
         self._is_running = False
         self._is_gathered = False
         self._is_built = False
+        # unique per component instance so shared components can be told apart from duplicate names
+        self._uid: str = uuid.uuid4().hex
 
     @classmethod
     def _merge_class_dicts(cls, attr: Literal["config", "params"]) -> dict[str, Any]:
@@ -394,7 +397,7 @@ class ComponentBaseMixin:
             name (ComponentName): The name to assign to this component.
             run_mode (RunMode): The mode in which the component will run (e.g., local or remote).
             resolution (Resolution | str): The data resolution used by this component.
-            engine_context (BaseEngineContext): The engine context associated with this component. It is None if the component is running in a remote process.
+            engine_context (BaseEngineContext): The engine context associated with this component. A component running in a remote process gets a pickled copy of it.
             df_form: DataFrame layout used by this component.
         """
         self._context = engine_context
@@ -403,6 +406,10 @@ class ComponentBaseMixin:
         self._set_name(name)
         self._set_resolution(resolution)
         self._setup_logging()
+
+    def _is_hydrated(self) -> bool:
+        """True if _hydrate() has run, i.e. the component has been added to a parent or engine."""
+        return self._resolution is not None
 
     def _setup_scheduler(self):
         self._databoy._setup_scheduler()
@@ -627,18 +634,22 @@ class ComponentBaseMixin:
     def _get_default_name(self):
         return self.__class__.__name__
 
-    def _get_descendants(self) -> list[ComponentName]:
-        """Names of every component below this one, at any depth.
+    def _get_descendants(self) -> list[tuple[ComponentName, str]]:
+        """(name, uid) pairs of every component below this one, at any depth.
 
-        A component added to several parents (e.g. the same `ActorProxy` added to two strategies)
-        is listed once per parent, so it is reported as a duplicate name.
+        Includes the component's instance uid so the engine can tell a shared
+        component (same uid reachable from multiple parents) apart from two
+        distinct components with the same name.
         Works through `ActorProxy` too: the call is forwarded to the actor,
         so children added inside a remote component are included.
         """
         return [
-            name
+            entry
             for component in self.get_components()
-            for name in (component.name, *component._get_descendants())
+            for entry in (
+                (component.name, component._uid),
+                *component._get_descendants(),
+            )
         ]
 
     def _get_default_signal_cols(self, num_cols: int) -> list[str]:

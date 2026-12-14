@@ -93,6 +93,15 @@ class BacktestModelMixin(BacktestMixin):
         if not is_signals_reused:
             cast("BaseModel", super())._assert_loaded()
 
+    def _assert_loadable(self) -> None:
+        # the backtestee is built without weights and has no load= to pass, it is loaded after engine.run()
+        is_backtestee_before_build = self._is_backtestee and self.store._blob_io is None
+        if is_backtestee_before_build:
+            raise RuntimeError(
+                f"'{self.name}' can't be loaded before engine.run(): call model.load() after engine.run()"
+            )
+        cast("BaseModel", super())._assert_loadable()
+
     @override
     def _compute_signals_on_the_fly(self, reason: str):
         # before predict() runs on untrained weights and its signals are saved
@@ -125,6 +134,8 @@ class BacktestModelMixin(BacktestMixin):
             split: the split the model was saved under, of the current data setup, instead of its artifact_path,
                 e.g. "trainval", ("train", 2), or "train" under holdout (fold 0).
         """
+        # before the split checks below, whose errors assume the model is being built
+        cast("BaseModel", self)._assert_loadable()
         # the split dir pfund picks the model from, None for an explicit artifact_path
         slot: tuple[SplitPart, FoldNum | None] | None = None
         if split is not None:
@@ -146,7 +157,7 @@ class BacktestModelMixin(BacktestMixin):
                 raise RuntimeError(
                     f"'{self.name}' is loaded during build under dataset_splits "
                     + f"'{self.dataset_splits.recipe.label}', before any split is in use: "
-                    + "pass load=<artifact_path> or load=False when adding it, "
+                    + "pass load=<artifact_path> when adding it, "
                     + f'e.g. load="{example_path.as_posix()}"'
                 )
             raise RuntimeError(

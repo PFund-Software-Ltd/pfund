@@ -62,6 +62,14 @@ class Indicator(BaseFeature):
         return talib_function
 
     def _hydrate(self, *args: Any, **kwargs: Any) -> None:
+        df_form = kwargs.get("df_form")
+        if df_form is None and len(args) >= 5:
+            df_form = args[4]
+        if df_form is not None and df_form != "long":
+            raise ValueError(
+                f"talib indicator '{self.name}' only supports df_form='long', got df_form={df_form!r}; "
+                + "pass df_form='long' to add_feature()"
+            )
         super()._hydrate(*args, **kwargs)
         self._sync_timeperiod_with_lookback_period()
         # NOTE: warned here, the logger is only set during hydration
@@ -135,7 +143,40 @@ class Indicator(BaseFeature):
         info = self.get_talib_info()
         return {**info["input_names"], **info["parameters"]}
 
+    def _transform_by_bar_group(self, X: pl.DataFrame) -> Transformation | None:
+        """Partitions long-form X by (product, resolution) and runs TA-Lib per group.
+
+        Returns None when X has no pivot columns or only a single group, so transform()
+        can take the fast single-pass path.
+        """
+        from pfund.components.bar_dataframe import PIVOT_COLS
+
+        if not all(col in X.columns for col in PIVOT_COLS):
+            return None
+        row_idx_col = "__pfund_row_idx__"
+        groups = X.with_row_index(row_idx_col).partition_by(
+            PIVOT_COLS, maintain_order=True
+        )
+        if len(groups) <= 1:
+            return None
+        parts: list[pl.DataFrame] = []
+        single_output_name: str | None = None
+        for group in groups:
+            inds = self.indicator(group, **self.__pfund_kwargs__)
+            if isinstance(inds, pl.Series):
+                single_output_name = inds.name
+                part = pl.DataFrame([group[row_idx_col], inds.alias("__pfund_ind__")])
+            else:
+                part = inds.with_columns(group[row_idx_col])
+            parts.append(part)
+        combined = pl.concat(parts, how="vertical").sort(row_idx_col).drop(row_idx_col)
+        if single_output_name is not None:
+            return combined.to_series(0).alias(single_output_name)
+        return {col: combined[col] for col in combined.columns}
+
     def transform(self, X: pl.DataFrame) -> Transformation:
+        if (grouped := self._transform_by_bar_group(X)) is not None:
+            return grouped
         inds = self.indicator(X, **self.__pfund_kwargs__)
         # polars in, polars out: talib returns a pl.Series or a pl.DataFrame
         if isinstance(inds, pl.Series):

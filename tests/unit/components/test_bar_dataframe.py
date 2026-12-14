@@ -1094,3 +1094,71 @@ class TestPandasBackend:
         self.assert_same(pandas_result, aggregate(spine, contributor))
         joined = self.to_pandas(spine).join(pandas_result, on=KEYS, how="left")
         assert len(joined) == len(spine)
+
+
+class TestTailBars:
+    def test_long_form_keeps_last_n_bars_per_product_preserving_order(self):
+        df = pl.DataFrame(
+            {
+                "date": [t(9, 0), t(9, 0), t(9, 1), t(9, 1), t(9, 2), t(9, 2)],
+                "product": ["BTC", "ETH", "BTC", "ETH", "BTC", "ETH"],
+                "resolution": [R] * 6,
+                "close": [100.0, 2000.0, 101.0, 2010.0, 102.0, 2020.0],
+            }
+        )
+
+        result = bdf.tail_bars(df, 2)
+
+        assert result.rows() == [
+            (t(9, 1), "BTC", R, 101.0),
+            (t(9, 1), "ETH", R, 2010.0),
+            (t(9, 2), "BTC", R, 102.0),
+            (t(9, 2), "ETH", R, 2020.0),
+        ]
+
+    def test_long_form_with_uneven_product_lengths(self):
+        df = pl.DataFrame(
+            {
+                "date": [t(9, 0), t(9, 1), t(9, 2), t(9, 2)],
+                "product": ["BTC", "BTC", "BTC", "ETH"],
+                "resolution": [R] * 4,
+                "close": [100.0, 101.0, 102.0, 2020.0],
+            }
+        )
+
+        result = bdf.tail_bars(df, 2)
+
+        assert result.rows() == [
+            (t(9, 1), "BTC", R, 101.0),
+            (t(9, 2), "BTC", R, 102.0),
+            (t(9, 2), "ETH", R, 2020.0),
+        ]
+
+    def test_wide_form_keeps_last_n_rows(self):
+        df = pl.DataFrame(
+            {
+                "date": [t(9, 0), t(9, 1), t(9, 2)],
+                "BTC:1_MINUTE:close": [100.0, 101.0, 102.0],
+            }
+        )
+
+        result = bdf.tail_bars(df, 2)
+
+        assert result.rows() == [
+            (t(9, 1), 101.0),
+            (t(9, 2), 102.0),
+        ]
+
+    def test_zero_and_negative_window_size(self):
+        df = pl.DataFrame(
+            {
+                "date": [t(9, 0)],
+                "product": ["BTC"],
+                "resolution": [R],
+                "close": [100.0],
+            }
+        )
+
+        assert bdf.tail_bars(df, 0).is_empty()
+        with pytest.raises(ValueError, match="non-negative"):
+            bdf.tail_bars(df, -1)

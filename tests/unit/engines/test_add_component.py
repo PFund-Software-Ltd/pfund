@@ -262,6 +262,38 @@ class TestComponentAddLocal:
         assert added is feature
         assert strategy.features == {"ema": feature}
 
+    def test_shared_local_feature_can_be_added_to_second_parent(
+        self, engine: TradeEngine, strategy: MyStrategy
+    ):
+        other = engine.add_strategy(MyStrategy(), "1m", name="other")
+        feature = MyFeature()
+        strategy.add_feature(feature, "5m", name="ema")
+
+        added = other.add_feature(feature)
+
+        assert added is feature
+        assert other.features == {"ema": feature}
+        assert feature.resolution == Resolution("5m")
+
+    def test_shared_local_feature_rejects_conflicting_config(
+        self, engine: TradeEngine, strategy: MyStrategy
+    ):
+        other = engine.add_strategy(MyStrategy(), "1m", name="other")
+        coarse = engine.add_strategy(MyStrategy(), "1d", name="coarse")
+        feature = MyFeature()
+        strategy.add_feature(feature, "5m", name="ema")
+
+        with pytest.raises(ValueError, match="already added with name"):
+            other.add_feature(feature, name="different")
+        with pytest.raises(ValueError, match="already added with resolution"):
+            other.add_feature(feature, "15m")
+        with pytest.raises(
+            ValueError, match="cannot be converted to a remote Ray actor"
+        ):
+            other.add_feature(feature, num_cpus=1)
+        with pytest.raises(ValueError, match="is finer than parent"):
+            coarse.add_feature(feature)
+
 
 class TestComponentAddSubStrategy:
     @pytest.fixture
@@ -645,16 +677,26 @@ class TestAddModelLoad:
 
         load_mock.assert_called_once_with(artifact_path=expected_arg)
 
-    def test_materialize_skips_load_when_disabled(
-        self, engine: TradeEngine, mocker: MockerFixture
-    ):
+    def test_load_false_is_rejected_outside_backtesting(self, engine: TradeEngine):
+        # nothing could load the model between its build and its first prediction
         strategy = engine.add_strategy(MyStrategy(), "1m", name="alpha")
-        model = strategy.add_model(MyModel(LinearRegression()), name="lr", load=False)
-        load_mock = mocker.patch.object(model, "load")
 
-        model._materialize()
+        with pytest.raises(ValueError, match="load=False is only for backtesting"):
+            strategy.add_model(MyModel(LinearRegression()), name="lr", load=False)
 
-        load_mock.assert_not_called()
+        assert strategy.models == {}
+
+    def test_remote_model_load_false_is_rejected_before_proxying(
+        self, engine: TradeEngine, create_actor: Any
+    ):
+        # raised at the call, not later when the actor is created
+        strategy = engine.add_strategy(MyStrategy(), "1m", name="alpha")
+
+        with pytest.raises(ValueError, match="load=False is only for backtesting"):
+            strategy.add_model(LinearRegression(), load=False, num_cpus=1)
+
+        assert strategy.models == {}
+        create_actor.assert_not_called()
 
     def test_remote_model_passes_load_through_hydration_lazily(
         self, engine: TradeEngine, create_actor: Any

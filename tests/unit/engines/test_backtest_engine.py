@@ -8,7 +8,7 @@ stubbed, only the chunking is tested here.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1003,6 +1003,7 @@ def _seed_model(engine: BacktestEngine) -> Any:
     """A model as the backtestee with its trading df seeded, as if the engine had built it."""
     model = engine.add_model(_SplitModel(LinearRegression()), "1d", name="model")
     model.store.set_df(pl.DataFrame({"date": SPLIT_DATES, "x": list(range(10))}))
+    model.store.setup_lakehouse()
     model._is_built = True
     engine._is_built = True
     return model
@@ -1138,7 +1139,7 @@ class TestApplySplit:
             assert _x_values(child) == [14, 15, 16, 17]
             # the strategy has 10 rows, not y's 20
             with pytest.raises(ValueError, match="row-aligned"):
-                strategy.apply_split(y)
+                cast("BacktestMixin", strategy).apply_split(y)
 
 
 class TestTrainedOn:
@@ -1256,19 +1257,19 @@ class TestTrainedOn:
             "intervals": ((JAN[0], JAN[7]),),
         }
         with pytest.raises(ValidationError, match="data_start"):
-            TrainedOn(**{**base, "data_start": datetime.date(2024, 1, 11)})
+            TrainedOn.model_validate({**base, "data_start": datetime.date(2024, 1, 11)})
         with pytest.raises(ValidationError, match="'trainval' takes no fold"):
-            TrainedOn(**{**base, "part": "trainval", "fold": 0})
+            TrainedOn.model_validate({**base, "part": "trainval", "fold": 0})
         with pytest.raises(
             ValidationError, match="'train' requires a non-negative fold"
         ):
-            TrainedOn(**{**base, "part": "train", "fold": None})
+            TrainedOn.model_validate({**base, "part": "train", "fold": None})
         with pytest.raises(
             ValidationError, match="'train' requires a non-negative fold"
         ):
-            TrainedOn(**{**base, "part": "train", "fold": -1})
+            TrainedOn.model_validate({**base, "part": "train", "fold": -1})
         with pytest.raises(ValidationError, match="interval start"):
-            TrainedOn(**{**base, "intervals": ((JAN[7], JAN[7]),)})
+            TrainedOn.model_validate({**base, "intervals": ((JAN[7], JAN[7]),)})
 
     def test_str_hides_holdout_fold_and_is_single_line(self):
         from sklearn.model_selection import KFold
@@ -1541,6 +1542,26 @@ class TestBacktestModelAutoLoad:
 
         with pytest.raises(FileNotFoundError, match=r"/missing/model\.joblib"):
             child._materialize()
+
+
+class TestLoadBeforeRun:
+    def test_backtestee_is_told_to_load_after_run(self, engine: BacktestEngine):
+        model = engine.add_model(_SplitModel(LinearRegression()), "1d")
+
+        with pytest.raises(
+            RuntimeError, match=r"call model\.load\(\) after engine\.run\(\)"
+        ):
+            model.load(artifact_path="model.safetensors")
+
+    def test_child_model_is_told_to_pass_load_when_adding(self, strategy: Any):
+        child = strategy.add_model(
+            _SplitModel(LinearRegression()), name="child", load=False
+        )
+
+        with pytest.raises(
+            RuntimeError, match="pass load=True or load=<artifact_path> when adding it"
+        ):
+            child.load(artifact_path="model.safetensors")
 
 
 class TestStrategyAccountsInSetup:

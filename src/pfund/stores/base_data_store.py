@@ -112,4 +112,8 @@ class BaseDataStore[DataT: BaseData, FeedT: BaseFeed](ABC):
             if with_metadata
             else self._df.drop(self.METADATA_COLS, strict=False)
         )
-        return df if window_size is None else df.tail(window_size)
+        if window_size is not None:
+            from pfund.components.bar_dataframe import tail_bars
+
+            df = tail_bars(df, window_size)
+        return df

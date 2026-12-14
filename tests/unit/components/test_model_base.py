@@ -199,6 +199,22 @@ class TestSourceProvenance:
 
 
 class TestLoad:
+    @pytest.fixture(autouse=True)
+    def built(self, model: DummyModel, mocker: MockerFixture) -> None:
+        """Gives the model the artifact storage engine.run() builds, load() needs it."""
+        model.store._blob_io = mocker.Mock()
+
+    def test_raises_before_build(self, model: DummyModel, mocker: MockerFixture):
+        model.store._blob_io = None
+        load_artifact = mocker.patch.object(model._feed, "load_artifact")
+
+        with pytest.raises(
+            RuntimeError, match=r"can't be loaded before engine\.run\(\)"
+        ):
+            model.load()
+
+        load_artifact.assert_not_called()
+
     @pytest.fixture
     def saved(self, model: DummyModel, mocker: MockerFixture) -> Any:
         """Makes the feed return weights [7, 8] stamped with two trained_on entries."""

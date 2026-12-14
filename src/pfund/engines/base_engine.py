@@ -316,18 +316,21 @@ class BaseEngine[
         self._is_running = False
 
     def _assert_unique_component_names(self):
-        """Rejects two components with the same name anywhere in the engine.
+        """Rejects two distinct components with the same name anywhere in the engine.
 
         Each parent only rejects duplicates among its own children, but ZMQ
         ports and urls in the engine settings are keyed by bare component name,
         so e.g. two strategies each with a model named "model_x" would clash.
+        The same component instance shared by multiple parents has one uid and
+        is allowed.
         """
-        names = [
-            name.casefold()
-            for strat, strategy in self._strategies.items()
-            for name in (strat, *strategy._get_descendants())
-        ]
-        if duplicates := sorted({name for name in names if names.count(name) > 1}):
+        uids_by_name: dict[str, set[str]] = {}
+        for strat, strategy in self._strategies.items():
+            for name, uid in ((strat, strategy._uid), *strategy._get_descendants()):
+                uids_by_name.setdefault(name.casefold(), set()).add(uid)
+        if duplicates := sorted(
+            name for name, uids in uids_by_name.items() if len(uids) > 1
+        ):
             raise ValueError(
                 f"Component names must be unique across the engine, duplicates: {duplicates}"
             )

@@ -86,8 +86,9 @@ class TradingStore:
         lakehouse_path = context.lakehouse_path
         component = self._component
         data_model = component._feed.create_data_model(component, ArtifactType.data)
-        artifact_dir = data_model.component_path / component._get_artifact_relative_path(
-            ArtifactType.data
+        artifact_dir = (
+            data_model.component_path
+            / component._get_artifact_relative_path(ArtifactType.data)
         )
         datalake_path = posixpath.join(lakehouse_path, artifact_dir.as_posix())
 
@@ -162,7 +163,9 @@ class TradingStore:
             else:  # features
                 df = df.select([col for col in columns if col not in signal_cols])
         if window_size is not None:
-            df = df.tail(window_size)
+            from pfund.components.bar_dataframe import tail_bars
+
+            df = tail_bars(df, window_size)
         return df
 
     def get_signals(self, data: BarData) -> Signals | None:

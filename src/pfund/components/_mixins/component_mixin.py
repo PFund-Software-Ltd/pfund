@@ -227,10 +227,32 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                 f"{component_type} '{component.__class__.__name__}' is not a strategy, model or feature"
             )
 
+        is_proxy = isinstance(component, ActorProxy)
+        is_hydrated_local = not is_proxy and component._is_hydrated()
+        if is_hydrated_local:
+            if component._context is not self.context:
+                raise ValueError(
+                    f"{component.component_type} '{component.name}' belongs to another engine "
+                    + "and cannot be shared across engines"
+                )
+            if name and name != component.name:
+                raise ValueError(
+                    f"{component.component_type} '{component.name}' is already added with name "
+                    + f"'{component.name}', cannot re-add with name '{name}'"
+                )
+            if resolution and Resolution(resolution) != component.resolution:
+                raise ValueError(
+                    f"{component.component_type} '{component.name}' is already added with resolution "
+                    + f"{component.resolution!r}, cannot re-add with resolution {Resolution(resolution)!r}"
+                )
+            if ray_kwargs:
+                raise ValueError(
+                    f"{component.component_type} '{component.name}' is already added as a local component "
+                    + "and cannot be converted to a remote Ray actor"
+                )
+
         component_name = (
-            component.name
-            if isinstance(component, ActorProxy)
-            else name or component.name
+            component.name if is_proxy or is_hydrated_local else name or component.name
         )
         if any(
             component_name.casefold() == existing.casefold() for existing in components
@@ -239,7 +261,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
 
         component_resolution = (
             component.resolution
-            if isinstance(component, ActorProxy)
+            if is_proxy or is_hydrated_local
             else Resolution(resolution or self.resolution)
         )
         if component_resolution > self.resolution:
@@ -250,7 +272,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                 + "be equal to or coarser than its parent's resolution"
             )
 
-        if not isinstance(component, ActorProxy):
+        if not is_proxy and not is_hydrated_local:
             if ray_kwargs:
                 component = ActorProxy(
                     component,
@@ -276,11 +298,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                     else {}
                 ),
                 # NOTE: only models accept load, see BaseModel._hydrate
-                **(
-                    {"load": load}
-                    if component_type == ComponentType.model
-                    else {}
-                ),
+                **({"load": load} if component_type == ComponentType.model else {}),
             )
 
         cast("dict[str, Any]", components)[component.name] = component
@@ -402,16 +420,22 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             df_form: DataFrame layout used by the model.
             load: Whether to auto-load saved weights during build (True), skip
                 auto-loading (False), or load from an explicit artifact_path.
-                Ignored if ``model`` is already an ActorProxy.
+                False is backtesting-only. Ignored if ``model`` is already an ActorProxy.
             ray_actor_options: Options passed to the Ray actor.
             ray_kwargs: Ray actor constructor arguments. Providing these runs the
                 model remotely.
 
         Returns:
             The added model or its remote proxy.
+
+        Raises:
+            ValueError: load=False outside backtesting.
         """
         from pfund.components.models.wrap import wrap_model
 
+        # NOTE: an ActorProxy ignores load, see the docstring
+        if load is False and not isinstance(model, ActorProxy):
+            self._assert_load_false_allowed(name or type(model).__name__)
         return self._add_component(
             component=wrap_model(model),
             resolution=resolution,
@@ -420,6 +444,13 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
             load=load,
             ray_actor_options=ray_actor_options,
             **ray_kwargs,
+        )
+
+    def _assert_load_false_allowed(self, model_name: str) -> None:
+        """Raises: outside backtesting, nothing can load the model between its build and its first prediction."""
+        raise ValueError(
+            f"load=False is only for backtesting: nothing can load '{model_name}' "
+            + "before its first prediction; pass load=True or load=<artifact_path>"
         )
 
     # remote feature in -> remote feature out, ray args are ignored (the proxy is already remote)

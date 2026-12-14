@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+    from pfund.backtest.cv.recipe import DatasetSplitsDict
+
 import hashlib
 import warnings
 from dataclasses import dataclass
@@ -640,7 +642,10 @@ def test_split_strategy_loads_a_model_of_another_split_recipe(
 def test_split_strategy_loads_a_cross_validation_fold(
     fake_data_config: pf.DataConfig, recompute_spy: Any
 ):
-    dataset_splits = {"test": 0.25, "folds": pf.WalkForward(n_splits=2)}
+    dataset_splits: DatasetSplitsDict = {
+        "test": 0.25,
+        "folds": pf.WalkForward(n_splits=2),
+    }
     engine = pf.BacktestEngine(
         mode="vectorized", data_range=SPLIT_RANGE, dataset_splits=dataset_splits
     )

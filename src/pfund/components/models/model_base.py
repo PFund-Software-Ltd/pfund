@@ -277,18 +277,31 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
             artifact_path = None if self._load_path is True else self._load_path
             self.load(artifact_path=artifact_path)
 
+    def _assert_loadable(self) -> None:
+        """Raises if load() runs before engine.run() builds the model, its artifact storage doesn't exist yet.
+
+        The storage is set up right before _materialize(), where _auto_load() loads the model,
+        see ComponentMixin._build().
+        """
+        is_before_build = self.store._blob_io is None
+        if is_before_build:
+            raise RuntimeError(
+                f"'{self.name}' can't be loaded before engine.run(): "
+                + "pass load=True or load=<artifact_path> when adding it"
+            )
+
     def _assert_loaded(self) -> None:
         """Raises if the model's weights didn't come from a saved model, i.e. neither load() nor save() ran.
 
         pfund only calls predict() on loaded weights: an untrained model gives signals without any error,
-        e.g. added with load=False and model.load() forgotten. Trained but unsaved weights count as not loaded.
+        e.g. a backtest child model added with load=False. Trained but unsaved weights count as not loaded.
 
         Raises:
             RuntimeError: the model hasn't been loaded.
         """
         if self._last_weights_sha256 is None:
             raise RuntimeError(
-                f"'{self.name}' has not been loaded, call model.load() to load back a trained model"
+                f"'{self.name}' has not been loaded: pass load=True or load=<artifact_path> when adding it"
             )
 
     def _has_unchanged_weights(self, weights_sha256: str | None = None) -> bool:
@@ -395,7 +408,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
             split: backtest-only, see BacktestModelMixin.load(). Raises RuntimeError outside the BacktestEngine.
 
         Raises:
-            RuntimeError: split was passed outside the BacktestEngine.
+            RuntimeError: split was passed outside the BacktestEngine, or load() runs before engine.run().
             FileNotFoundError: no model is stored at the path, with its full path.
         """
         if split is not None:
@@ -403,6 +416,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 "load(split=...)",
                 reason="dataset splits only exist in backtesting; pass artifact_path=... instead",
             )
+        self._assert_loadable()
         data, metadata = self._feed.load_artifact(
             self, ArtifactType.model, artifact_path=artifact_path, include_metadata=True
         )
