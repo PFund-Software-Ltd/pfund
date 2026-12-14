@@ -146,19 +146,30 @@ class ArtifactMixin:
             case _:
                 assert_never(artifact_type)
 
-    def get_artifact_stamp(self) -> dict[str, str | None]:
-        """Return the component and source hashes, also callable through ActorProxy.
+    def get_artifact_stamp(self) -> dict[str, str]:
+        """Return the component's static definition hashes (setup and code), also callable through ActorProxy.
 
-        A parent hashes its children's stamps into its own _component_sha256, see BaseMixin._component_fields(),
-        so a change in a child's stamp makes the parent's artifacts stale too, e.g. see BaseModel's.
+        A parent hashes its children's static stamps into its own _component_sha256, see BaseMixin._component_fields(),
+        so a change in a child's setup or code makes the parent's artifacts stale too.
 
-        No data hash: the trading df stamps its data range itself (see DataArtifactMetadata),
-        and any split scoping is in the artifact's relative path, see _get_artifact_relative_path().
+        Purely static (no data range, split or loaded model weights), so it is safe to freeze before
+        materialization, e.g. for an mtflow run's identity in BacktestEngine._prepare_run().
+        Dynamic trading df inputs (data range, loaded model weights, direct children's df digests)
+        are stamped separately by DataFrameMixin._get_trading_df_stamp().
         """
         return {
             "component_sha256": self._component_sha256,
             "source_sha256": self._source_sha256,
         }
+
+    def _get_artifact_digest_stamp(self, artifact_type: ArtifactType) -> dict[str, Any]:
+        """The stamp hashed into _get_artifact_spec()'s digest for `artifact_type`.
+
+        Data artifacts use the dynamic trading df stamp; BaseModel overrides to add model_sha256 for model artifacts.
+        """
+        if artifact_type == ArtifactType.data:
+            return cast("ComponentMixin", self)._get_trading_df_stamp()
+        return dict(self.get_artifact_stamp())
 
     def _get_artifact_location(
         self, artifact_type: ArtifactType | str, checkpoint_step: int | None = None
@@ -195,7 +206,7 @@ class ArtifactMixin:
 
         component = cast("ComponentMixin", self)
         artifact_type = ArtifactType(artifact_type.lower())
-        stamp: dict[str, Any] = self.get_artifact_stamp()
+        stamp: dict[str, Any] = self._get_artifact_digest_stamp(artifact_type)
         metadata = None
         # source.py and metadata.json are per run; other artifacts may be scoped into subdirs (e.g. per split)
         if artifact_type == ArtifactType.source:
@@ -292,7 +303,8 @@ class ArtifactMixin:
 
         The data selection (incl. the data range and the split) isn't checked: an artifact may be loaded under
         another one on purpose, e.g. a model trained on train is loaded under test via artifact_path.
-        The trading df's data range is checked by DataFrameMixin.load_df() instead, not here: a model's weights
+        The trading df's data range, child digests and model hash are checked by
+        DataFrameMixin._get_trading_df_stale_reason() instead, not here: a model's weights
         may be used on another range on purpose.
         Whether a loaded model is used on the rows it was trained on is warned by BacktestModelMixin._warn_if_in_sample().
 

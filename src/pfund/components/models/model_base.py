@@ -15,10 +15,7 @@ if TYPE_CHECKING:
     from sklearn.base import BaseEstimator
     from torch import Tensor
 
-    from pfund._pfeed_source.component.data_handler import (
-        DataArtifactMetadata,
-        ModelArtifactMetadata,
-    )
+    from pfund._pfeed_source.component.data_handler import ModelArtifactMetadata
     from pfund.backtest.cv.dataset_splits import FoldNum, SplitPart, TrainedOn
     from pfund.engines.contexts.base_engine_context import BaseEngineContext
     from pfund.enums import RunMode
@@ -83,7 +80,7 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
       e.g. save() adds a trained_on entry only then, see BacktestModelMixin._resolve_trained_on_for_save().
     - _model_sha256: hash of the saved model file's bytes, i.e. which saved model the weights are.
       Stamped on the trading df by save_df() (see _get_signals_model_sha256()) and compared on load_df(),
-      to tell whether the df was predicted by the loaded model, see _get_trading_df_stale_reason().
+      to tell whether the df was predicted by the loaded model, see DataFrameMixin._get_trading_df_stale_reason().
     They're equal after save(), and after load() for torch. Not after load() for sklearn: joblib.dump() of the
     loaded copy gives other bytes than the file the trained object was dumped to, though it's the same model, e.g.
         F = joblib.dump(trained)        # the file, save() writes it: _model_sha256 = hash(F)
@@ -304,23 +301,34 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
         return self._model_sha256 if is_weights_unchanged else None
 
     @override
-    def get_artifact_stamp(self) -> dict[str, str | None]:
-        # the saved model too: a parent's trading df holds signals derived from this model's,
-        # so a retrained and saved model must make it stale, not only this model's own trading df
+    def _get_trading_df_stamp(self) -> dict[str, Any]:
+        # the saved model too: a retrained model changes this model's trading df digest,
+        # which propagates one hop at a time into every ancestor's child_df_digests
         return {
-            **super().get_artifact_stamp(),
+            **super()._get_trading_df_stamp(),
             "model_sha256": self._get_signals_model_sha256(),
         }
 
     @override
-    def _get_trading_df_stale_reason(
-        self, metadata: DataArtifactMetadata
-    ) -> str | None:
-        # not without a loaded model: nothing to compare with, a vectorized backtest raises before, see BacktestModelMixin._materialize()
-        is_loaded = self._model_sha256 is not None
-        if is_loaded and metadata.model_sha256 != self._model_sha256:
-            return "its signals were predicted by another model than the loaded one, e.g. it was trained again since"
-        return None
+    def _get_artifact_digest_stamp(self, artifact_type: ArtifactType) -> dict[str, Any]:
+        stamp = super()._get_artifact_digest_stamp(artifact_type)
+        if artifact_type == ArtifactType.model:
+            stamp["model_sha256"] = self._model_sha256
+        return stamp
+
+    @override
+    def save_df(self) -> None:
+        """Saves the model's trading df, requiring the current weights to be a saved model first.
+
+        Raises:
+            RuntimeError: the model hasn't been loaded/saved, or its weights changed since the last load/save.
+        """
+        if self._get_signals_model_sha256() is None:
+            raise RuntimeError(
+                f"cannot save '{self.name}' trading df: its weights are not a saved model "
+                + "(not loaded, or changed since the last load/save); call save() on the model first"
+            )
+        super().save_df()
 
     @override
     def start(self) -> None:

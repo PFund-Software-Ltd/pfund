@@ -32,7 +32,7 @@ class BacktestModelMixin(BacktestMixin):
             model = cast("BaseModel", self)
             model._auto_load()
             # before its saved trading df is reused: without a loaded model, the df can't be checked
-            # against the saved model, its signals may be another model's, see BaseModel._get_trading_df_stale_reason()
+            # against the saved model, its signals may be another model's, see DataFrameMixin._get_trading_df_stale_reason()
             if self.backtest_mode == BacktestMode.VECTORIZED:
                 model._assert_loaded()
         super()._materialize()

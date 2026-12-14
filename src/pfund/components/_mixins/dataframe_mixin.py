@@ -6,10 +6,14 @@ if TYPE_CHECKING:
     import polars as pl
 
     from pfund._pfeed_source.component.data_handler import DataArtifactMetadata
+    from pfund.components._mixins.component_mixin import ComponentMixin
     from pfund.typing import Component
+
+import hashlib
 
 import narwhals as nw
 from pfund_blocks.enums import DataCategory
+from pfund_kit.utils.json import stable_dumps
 
 from pfund.components._mixins.base_mixin import ComponentBaseMixin
 from pfund.components.bar_dataframe import (
@@ -53,6 +57,30 @@ class DataFrameMixin(ComponentBaseMixin):
 
     complete_df = full_df
 
+    def _get_trading_df_stamp(self) -> dict[str, Any]:
+        """Dynamic stamp of this component's trading df: static identity + data range + direct children's df digests.
+
+        Computed fresh on demand (never cached before materialization), so it reflects runtime state
+        (e.g. a loaded child model's weights) and propagates changes one hop at a time up the component DAG.
+        Overridden by BaseModel to include model_sha256.
+        """
+        component = cast("ComponentMixin", self)
+        return {
+            **component.get_artifact_stamp(),
+            "data_start": self.context.data_start,
+            "data_end": self.context.data_end,
+            "child_df_digests": {
+                child.name: child.get_trading_df_digest()
+                for child in sorted(self.components, key=lambda c: c.name)
+            },
+        }
+
+    def get_trading_df_digest(self) -> str:
+        """Deterministic digest of this component's trading df stamp, also callable through ActorProxy."""
+        return hashlib.sha256(
+            stable_dumps(self._get_trading_df_stamp()).encode()
+        ).hexdigest()
+
     def load_df(self) -> pl.LazyFrame:
         """Reads back the trading df saved by save_df(), i.e. the component's data artifact.
 
@@ -61,9 +89,8 @@ class DataFrameMixin(ComponentBaseMixin):
 
         Raises:
             FileNotFoundError: the trading df isn't stored.
-            StaleArtifactError: the trading df was written with a different setup or by different code,
-                its signals can't be reused, see _get_stale_reason(); or it was computed on another data range,
-                or by another model, see _get_trading_df_stale_reason().
+            StaleArtifactError: the trading df was written with a different setup, code, data range,
+                child signals or model, see _get_trading_df_stale_reason().
         """
         from pfund.errors import StaleArtifactError
 
@@ -76,31 +103,52 @@ class DataFrameMixin(ComponentBaseMixin):
                 f"no saved trading df found for '{self.name}'; call save_df() first"
             )
         metadata = cast("DataArtifactMetadata | None", metadata)
-        if reason := component._get_stale_reason(metadata):
-            raise StaleArtifactError(
-                f"'{self.name}' saved trading df is stale: {reason}"
-            )
-        # checked here, not in _get_stale_reason(): a model's weights may be used on another range on purpose
-        metadata = cast("DataArtifactMetadata", metadata)
-        stamped_range = (metadata.data_start, metadata.data_end)
-        engine_range = (self.context.data_start, self.context.data_end)
-        if stamped_range != engine_range:
-            raise StaleArtifactError(
-                f"'{self.name}' saved trading df is stale: it was computed on the data range "
-                + f"{stamped_range[0]} -> {stamped_range[1]}, the engine runs {engine_range[0]} -> {engine_range[1]}"
-            )
         if reason := self._get_trading_df_stale_reason(metadata):
             raise StaleArtifactError(
                 f"'{self.name}' saved trading df is stale: {reason}"
             )
+        assert metadata is not None
         if metadata.signal_cols:
             component.set_signal_cols(metadata.signal_cols)
         return cast("pl.LazyFrame", data)
 
     def _get_trading_df_stale_reason(
-        self, metadata: DataArtifactMetadata
+        self, metadata: DataArtifactMetadata | None
     ) -> str | None:
-        """Why the trading df stamped with `metadata` is stale for a component type, None if it isn't, e.g. see BaseModel's."""
+        """Why the trading df stamped with `metadata` is stale, None if it isn't.
+
+        Checks static identity via `_get_stale_reason()`, then compares dynamic fields against
+        `_get_trading_df_stamp()` (data range, direct children's digests, and on BaseModel `model_sha256`)
+        so the staleness check and the trading df digest share one source of truth.
+        """
+        component = cast("Component", self)
+        if reason := component._get_stale_reason(metadata):
+            return reason
+        assert metadata is not None
+        stamp = self._get_trading_df_stamp()
+        stamped_range = (metadata.data_start, metadata.data_end)
+        current_range = (stamp["data_start"], stamp["data_end"])
+        if stamped_range != current_range:
+            return (
+                f"it was computed on the data range {stamped_range[0]} -> {stamped_range[1]}, "
+                + f"the engine runs {current_range[0]} -> {current_range[1]}"
+            )
+        current_child_digests: dict[str, str] = stamp["child_df_digests"]
+        if metadata.child_df_digests != current_child_digests:
+            changed = sorted(
+                name
+                for name in metadata.child_df_digests.keys()
+                | current_child_digests.keys()
+                if metadata.child_df_digests.get(name)
+                != current_child_digests.get(name)
+            )
+            return f"its child component(s) {changed} signals have changed"
+        if "model_sha256" in stamp:
+            current_model_sha256: str | None = stamp["model_sha256"]
+            if current_model_sha256 is None:
+                return "its weights are not a saved model (not loaded, or changed since the last load/save), so its signals can't be verified"
+            if metadata.model_sha256 != current_model_sha256:
+                return "its signals were predicted by another model than the loaded one, e.g. it was trained again since"
         return None
 
     def _has_signals(self) -> bool:

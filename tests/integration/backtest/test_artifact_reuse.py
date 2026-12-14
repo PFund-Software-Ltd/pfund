@@ -258,11 +258,8 @@ def _save_step(model: Any) -> None:
 def _save_df_step(model: Any) -> None:
     _save_df(model)
     saved_model_sha256 = _saved_model_sha256(model)
-    # stamped with the saved model only if it is the weights that predicted the df
-    is_weights_saved = model._weights_sha256() == saved_model_sha256
-    _assert_saved_df_stamp(
-        model, MODEL_RANGE, saved_model_sha256 if is_weights_saved else None
-    )
+    assert saved_model_sha256 is not None
+    _assert_saved_df_stamp(model, MODEL_RANGE, saved_model_sha256)
 
 
 # what a user does in a model session, in order, each step checks its own effect;
@@ -313,12 +310,6 @@ FLOWS = [
         id="retrain_save_save_df",
         model_steps=["train", "save", "save_df", "retrain", "save", "save_df"],
         strategy_runs=[StrategyRun(MODEL_RANGE, None)],
-    ),
-    Flow(
-        # the df is predicted by unsaved weights, the strategy loads the saved ones
-        id="retrain_save_df_forgot_save",
-        model_steps=["train", "save", "save_df", "retrain", "save_df"],
-        strategy_runs=[StrategyRun(MODEL_RANGE, "another model")],
     ),
     Flow(
         # the other range's recomputed df replaced the model range's one: a split keeps one trading df
@@ -407,6 +398,53 @@ def test_child_model_not_loaded_raises_before_its_trading_df_is_reused(
     # load=False and no model.load(): the saved df can't be checked against the saved model
     with pytest.raises(RuntimeError, match="has not been loaded"):
         _run_strategy_backtest(fake_data_config, MODEL_RANGE, load=False)
+
+
+def test_save_df_on_unsaved_trained_model_raises(fake_data_config: pf.DataConfig):
+    engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    model = engine.add_model(LinearRegression(), "1m", df_form="wide")
+    _add_data(model, data_config=fake_data_config)
+    engine.run()
+
+    # freshly trained without save(): save_df() refuses rather than writing model_sha256=None
+    _train_step(model)
+    model.update_df(model.predict(model.X))
+    with pytest.raises(RuntimeError, match=r"call save\(\) on the model first"):
+        model.save_df()
+
+    # save() + save_df() succeeds, then retrain without save(): save_df() raises and leaves saved df intact
+    _save_step(model)
+    saved_sha = _saved_model_sha256(model)
+    _save_df_step(model)
+    _train_step(model, target_offset=1.0)
+    model.update_df(model.predict(model.X))
+    with pytest.raises(RuntimeError, match=r"call save\(\) on the model first"):
+        model.save_df()
+    _assert_saved_df_stamp(model, MODEL_RANGE, saved_sha)
+
+
+def test_load_df_after_retraining_in_session_without_saving_raises(
+    fake_data_config: pf.DataConfig,
+):
+    _run_model_backtest(fake_data_config)
+
+    engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+    model = engine.add_model(LinearRegression(), "1m", df_form="wide")
+    _add_data(model, data_config=fake_data_config)
+    engine.run()
+
+    # unloaded model cannot validate the saved df against its weights
+    with pytest.raises(StaleArtifactError, match="not a saved model"):
+        model.load_df()
+
+    # once loaded, the saved df matches
+    model.load()
+    model.load_df()
+
+    # retrain in-session without saving: weights diverge from the loaded file, so load_df() must go stale
+    _train_step(model, target_offset=1.0)
+    with pytest.raises(StaleArtifactError, match="not a saved model"):
+        model.load_df()
 
 
 # ----- Splits: a model saved under a split, used by a strategy -----
@@ -747,5 +785,107 @@ def test_parent_df_is_recomputed_when_its_child_model_is_retrained(
     }
     assert reasons.keys() == {feature_name, model_name}
     assert "another model" in reasons[model_name]
-    # the feature's df holds signals derived from the old model, its setup stamps the child model's saved file
-    assert "setup" in reasons[feature_name]
+    # the feature's df holds signals derived from the old model, its stamp tracks its direct child's df digest
+    assert "child" in reasons[feature_name]
+    assert model_name in reasons[feature_name]
+
+
+def test_parent_df_is_recomputed_under_mtflow_run_when_child_model_is_retrained(
+    fake_data_config: pf.DataConfig,
+    recompute_spy: Any,
+    mocker: MockerFixture,
+):
+    """_prepare_run() freezes static _component_sha256 before child models auto-load;
+    the dynamic trading df stamp must still detect a retrained child model under an mtflow run.
+    """
+    from pfund_blocks.enums import Environment
+
+    model_session, _ = _run_model_backtest(fake_data_config)
+    model_path = model_session._get_model_path(("train", 0))
+
+    fake_run = mocker.Mock(
+        env=Environment.BACKTEST,
+        project="demo",
+        metadata={},
+    )
+    fake_run.name = "run_001"
+
+    def run_tracked_strategy() -> tuple[str, str]:
+        engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+        strategy = engine.add_strategy(MyStrategy(), "1m")
+        strategy.add_account(
+            pf.SimulatedAccount("bybit", name="acct", balances={"USDT": 10_000})
+        )
+        _add_data(strategy, fake_data_config)
+        feature = strategy.add_feature(CloseFeature(), "1m")
+        _add_data(feature, fake_data_config)
+        model = feature.add_model(
+            LinearRegression(), "1m", df_form="wide", load=model_path
+        )
+        _add_data(model, fake_data_config)
+        engine.run(run=fake_run)
+        BacktestEngine._remove_singleton()
+        return feature.name, model.name
+
+    run_tracked_strategy()
+    recompute_spy.reset_mock()
+
+    # same model, same tracked run: both model and feature reuse their saved trading dfs
+    run_tracked_strategy()
+    recompute_spy.assert_not_called()
+
+    # retrain and save the model (save_df() forgotten), then rerun the tracked strategy
+    _run_model_session(fake_data_config, ["retrain", "save"])
+    feature_name, model_name = run_tracked_strategy()
+
+    reasons = {
+        call.args[0].name: call.kwargs["reason"]
+        for call in recompute_spy.call_args_list
+    }
+    assert reasons.keys() == {feature_name, model_name}
+    assert "another model" in reasons[model_name]
+    assert "child" in reasons[feature_name]
+    assert model_name in reasons[feature_name]
+
+
+def test_grandparent_df_is_recomputed_when_grandchild_model_is_retrained(
+    fake_data_config: pf.DataConfig, recompute_spy: Any
+):
+    """Staleness propagates one hop at a time through arbitrary DAG depth: strategy -> outer -> inner -> model."""
+
+    def run_deep_strategy() -> tuple[str, str, str]:
+        engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
+        strategy = engine.add_strategy(MyStrategy(), "1m")
+        strategy.add_account(
+            pf.SimulatedAccount("bybit", name="acct", balances={"USDT": 10_000})
+        )
+        _add_data(strategy, fake_data_config)
+        outer = strategy.add_feature(CloseFeature(), "1m", name="outer_feature")
+        _add_data(outer, fake_data_config)
+        inner = outer.add_feature(CloseFeature(), "1m", name="inner_feature")
+        _add_data(inner, fake_data_config)
+        model = inner.add_model(LinearRegression(), "1m", df_form="wide")
+        _add_data(model, fake_data_config)
+        engine.run()
+        BacktestEngine._remove_singleton()
+        return outer.name, inner.name, model.name
+
+    _run_model_session(fake_data_config, ["train", "save", "save_df"])
+    run_deep_strategy()
+    recompute_spy.reset_mock()
+
+    # unchanged rerun: all three reuse
+    run_deep_strategy()
+    recompute_spy.assert_not_called()
+
+    # retrain model (with save_df() called too): inner and outer still recompute
+    _run_model_session(fake_data_config, ["retrain", "save", "save_df"])
+    outer_name, inner_name, _ = run_deep_strategy()
+
+    reasons = {
+        call.args[0].name: call.kwargs["reason"]
+        for call in recompute_spy.call_args_list
+    }
+    assert reasons.keys() == {outer_name, inner_name}
+    assert "child" in reasons[inner_name]
+    assert inner_name in reasons[outer_name]

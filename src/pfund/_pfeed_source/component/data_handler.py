@@ -123,29 +123,25 @@ class DataArtifactMetadata(DatasetArtifactMetadata):
     # metadata.json is written at build time, before default names are filled in by to_signals().
     signal_cols: list[str]
     # the engine's data range the df was computed on (None for an open end, e.g. live trading without data_range),
-    # a df of another range is stale, see DataFrameMixin.load_df(); not on DatasetArtifactMetadata,
+    # a df of another range is stale, see DataFrameMixin._get_trading_df_stale_reason(); not on DatasetArtifactMetadata,
     # a model's weights may be used on another range on purpose, see ModelArtifactMetadata.trained_on;
     # None by default, so a df stamped before the range was goes stale instead of failing to parse
     data_start: datetime.date | None = None
     data_end: datetime.date | None = None
+    # each direct child's trading df digest (child.get_trading_df_digest()), by name:
+    # propagates any child change (retrained model, code, setup, range) one hop at a time up the component DAG;
+    # empty by default, so a df stamped before it was goes stale if the component has children
+    child_df_digests: dict[str, str] = Field(default_factory=dict)
     # a model's: the hash of the saved model file whose predictions are the signals (BaseModel._model_sha256),
-    # a df predicted by another model is stale, see BaseModel._get_trading_df_stale_reason();
-    # None for other components, or if the weights were no saved model, e.g. trained but not saved
+    # a df predicted by another model is stale, see DataFrameMixin._get_trading_df_stale_reason();
+    # None for non-model components
     model_sha256: str | None = None
 
     @classmethod
     def from_component(cls, component: Component) -> Self:
         return cls(
-            source_sha256=component._source_sha256,
-            component_sha256=component._component_sha256,
+            **component._get_trading_df_stamp(),
             signal_cols=list(component._signal_cols),
-            data_start=component.context.data_start,
-            data_end=component.context.data_end,
-            model_sha256=(
-                cast("BaseModel", component)._get_signals_model_sha256()
-                if component.is_model()
-                else None
-            ),
         )
 
 
