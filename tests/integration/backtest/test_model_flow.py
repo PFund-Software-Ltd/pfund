@@ -97,7 +97,7 @@ def train(model, model_case: ModelCase, target_offset: float = 0.0) -> None:
     """
     # fit goes straight to the underlying model, so drop the bar keys like the model's predict() does
     features = model.X.drop([col for col in KEY_COLS if col in model.X.columns])
-    close = features.get_column("FAKE_BTCUSDT:1_MINUTE:close")
+    close = features.get_column("BYBIT_BTC_USDT_PERPETUAL:1_MINUTE:close")
     y = close.shift(-1) / close - 1  # next bar's return
     has_target = y.is_not_null()  # the last bar has no next bar
     model_case.fit(

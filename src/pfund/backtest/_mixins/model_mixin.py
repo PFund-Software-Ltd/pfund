@@ -383,12 +383,13 @@ class BacktestModelMixin(BacktestMixin):
         if split is None or not trained_on:
             return
         part, fold = split
-        # the split is exactly what the model was last trained on, i.e. training continues, e.g. from a checkpoint
-        is_resumed_training = part in (
-            "train",
-            "trainval",
-        ) and trained_on[-1] == TrainedOn.from_dataset_splits(
-            self.dataset_splits, part, fold
+        # the split is exactly what a top-level model was last trained on, i.e. training continues
+        # (e.g. from a checkpoint); a child model is never resuming training, its signals are evaluated
+        is_resumed_training = (
+            self._is_backtestee
+            and part in ("train", "trainval")
+            and trained_on[-1]
+            == TrainedOn.from_dataset_splits(self.dataset_splits, part, fold)
         )
         if is_resumed_training:
             return

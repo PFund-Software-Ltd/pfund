@@ -187,12 +187,18 @@ class TestErrors:
         with pytest.raises(ValueError, match="backtest\\(\\) cannot run"):
             backtest(make_df())
 
-    @pytest.mark.parametrize("capital", [0, -1, -0.5])
+    @pytest.mark.parametrize("capital", [0, -1, -0.5, float("inf"), float("nan"), True])
     def test_non_positive_initial_capital(self, capital: float):
         df = make_df()
         configure(df)
         with pytest.raises(ValueError, match="'initial_capital' must be positive"):
             backtest(df, initial_capital=capital)
+
+    @pytest.mark.parametrize("bad_weight", [float("inf"), float("-inf")])
+    def test_infinite_weight_is_rejected(self, bad_weight: float):
+        df = make_df()
+        with pytest.raises(ValueError, match="inf/-inf"):
+            configure(df, weight=[bad_weight, 0.5, None, None, None, None])
 
     def test_more_than_one_resolution(self):
         df = make_df(("BTC", "ETH"))

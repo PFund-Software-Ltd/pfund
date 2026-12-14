@@ -272,34 +272,65 @@ class TestErrors:
         ):
             Mixin.backtest(with_null)
 
-    @pytest.mark.parametrize("quantity", [0, -1, -0.5])
+    @pytest.mark.parametrize("quantity", [0, -1, -0.5, float("inf"), float("nan")])
     def test_non_positive_scalar_order_quantity(self, quantity: float):
         df = make_df()
         configure(df, open_kwargs={"order_quantity": quantity})
         with pytest.raises(ValueError, match="'order_quantity' must be positive"):
             Mixin.backtest(df)
 
-    def test_non_positive_order_quantity_series(self):
+    @pytest.mark.parametrize("bad_val", [-1.0, float("inf")])
+    def test_non_positive_order_quantity_series(self, bad_val: float):
         df = make_df()
         configure(
             df,
-            open_kwargs={"order_quantity": pl.Series([1.0, 1.0, -1.0, 1.0, 1.0, 1.0])},
+            open_kwargs={
+                "order_quantity": pl.Series([1.0, 1.0, bad_val, 1.0, 1.0, 1.0])
+            },
         )
         with pytest.raises(
             ValueError, match="'order_quantity' values must be positive or nan"
         ):
             Mixin.backtest(df)
 
-    def test_non_positive_order_price_series(self):
+    @pytest.mark.parametrize("bad_val", [0.0, float("inf")])
+    def test_non_positive_order_price_series(self, bad_val: float):
         df = make_df()
         configure(
             df,
             open_kwargs={
-                "order_price": pl.Series([100.0, 0.0, 100.0, 100.0, 100.0, 100.0])
+                "order_price": pl.Series([100.0, bad_val, 100.0, 100.0, 100.0, 100.0])
             },
         )
         with pytest.raises(ValueError, match="'order_price' must be positive or nan"):
             Mixin.backtest(df)
+
+    @pytest.mark.parametrize(
+        ("close_kwargs", "match"),
+        [
+            ({"time_window": True}, "'time_window' must be a positive integer"),
+            ({"take_profit": float("inf")}, "'take_profit' must be positive"),
+            ({"take_profit": True}, "'take_profit' must be positive"),
+            ({"stop_loss": True}, "'stop_loss' must be between 0 and 1"),
+            ({"trailing_stop": True}, "'trailing_stop' must be between 0 and 1"),
+        ],
+    )
+    def test_invalid_close_position_args_rejected(self, close_kwargs: dict, match: str):
+        df = make_df()
+        with pytest.raises(ValueError, match=match):
+            configure(df, close_kwargs=close_kwargs)
+
+    def test_timezone_aware_dates_backtest_without_numpy_warning(self):
+        import warnings
+
+        tz_df = make_df().with_columns(
+            pl.col("date").cast(pl.Datetime("us")).dt.replace_time_zone("UTC")
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", UserWarning)
+            configure(tz_df, signal=[1, None, None, None, None, None])
+            result = Mixin.backtest(tz_df)
+        eq(col(result, "signal"), [1, NAN, NAN, NAN, NAN, NAN])
 
 
 class TestOutputFrame:

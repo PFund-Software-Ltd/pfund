@@ -157,6 +157,8 @@ class PortfolioBacktestMixin:
         # every series in the chain follows one rule (positional over the df)
         weight_full = _series_to_positional_float64(weight, len(df), "weight")
         weight_arr = weight_full[target_pos]
+        if np.isinf(weight_arr).any():
+            raise ValueError("'weight' must not contain inf/-inf")
 
         # register weight series and its target dates
         _registry[key] = {
@@ -226,7 +228,9 @@ class PortfolioBacktestMixin:
         # carried over into a later run that skips the setup step.
         registry = dict(_registry)
         _clear_registry()
-        if not initial_capital > 0:
+        if isinstance(initial_capital, bool) or not (
+            np.isfinite(initial_capital) and initial_capital > 0
+        ):
             raise ValueError("'initial_capital' must be positive")
 
         df = nw.from_native(self)

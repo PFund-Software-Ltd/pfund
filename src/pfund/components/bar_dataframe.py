@@ -459,9 +459,13 @@ def _align_exact(
         nw.col(col).cast(spine_schema[col]).alias(col) for col in KEY_COLS
     )
     value_cols = [col for col in contributor_df.columns if col not in KEY_COLS]
+    # Left join keeps every spine bar (matching _align_asof's 1-row-per-spine-bar
+    # contract), filling unmatched bars with null instead of dropping them. This
+    # prevents downstream pivot_long_to_wide() from omitting signal columns for
+    # products with no overlapping dates.
     return (
         spine_df.select(KEY_COLS)
-        .join(contributor_df, on=KEY_COLS, how="inner")
+        .join(contributor_df, on=KEY_COLS, how="left")
         .select(KEY_COLS + value_cols)
         .sort(KEY_COLS)
     )

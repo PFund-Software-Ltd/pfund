@@ -192,6 +192,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         payload = {
             "data_start": self.context.data_start,
             "data_end": self.context.data_end,
+            "dataset_splits": self.dataset_splits.recipe,
             "components": {
                 name: strategy.get_artifact_stamp()
                 for name, strategy in sorted(self._strategies.items())
@@ -217,7 +218,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             return
         if stored_identity is not None:
             raise RuntimeError(
-                f"run {run!r} holds another run (different code, setup, accounts or data range), use a new run"
+                f"run {run!r} holds another run (different code, setup, accounts, dataset splits or data range), use a new run"
             )
         self._feed.save_run_identity(identity)
 
@@ -272,7 +273,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         model: ModelT | UnderlyingModel,
         resolution: str,
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
+        df_form: Literal["wide", "long"] | None = None,
     ) -> ModelT:
         """Add a model as the top-level backtesting component.
 
@@ -283,7 +284,8 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             model: Model instance, or supported underlying model, to backtest.
             resolution: Resolution at which the model runs.
             name: Optional name for the model.
-            df_form: Dataframe layout used by the model.
+            df_form: Dataframe layout used by the model. Defaults to the model's
+                DEFAULT_DF_FORM ("wide" unless the model declares otherwise).
 
         Returns:
             The model configured for backtesting.
@@ -314,7 +316,7 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
         feature: FeatureT,
         resolution: str,
         name: str = "",
-        df_form: Literal["wide", "long"] = "wide",
+        df_form: Literal["wide", "long"] | None = None,
     ) -> FeatureT:
         """Add a feature as the top-level backtesting component.
 
@@ -325,7 +327,9 @@ class BacktestEngine(BaseEngine[BacktestEngineSettings, BacktestEngineContext]):
             feature: Feature instance to backtest.
             resolution: Resolution at which the feature runs.
             name: Optional name for the feature.
-            df_form: Dataframe layout used by the feature.
+            df_form: Dataframe layout used by the feature. Defaults to the feature's
+                DEFAULT_DF_FORM ("wide" unless the feature declares otherwise, e.g. "long"
+                for TA-Lib indicators).
 
         Returns:
             The feature configured for backtesting.

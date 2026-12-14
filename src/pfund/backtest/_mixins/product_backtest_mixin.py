@@ -119,6 +119,13 @@ def _get_registry_key(
     return (data_range, *combo)
 
 
+def _to_naive_utc(bound: datetime.date) -> datetime.date:
+    """Convert timezone-aware datetimes to naive UTC to match Polars' .to_numpy() without NumPy warnings."""
+    if isinstance(bound, datetime.datetime) and bound.tzinfo is not None:
+        return bound.astimezone(datetime.UTC).replace(tzinfo=None)
+    return bound
+
+
 def _validate_data_range(
     data_range: tuple[datetime.date, datetime.date],
 ) -> tuple[datetime.date, datetime.date]:
@@ -131,7 +138,7 @@ def _validate_data_range(
             raise ValueError(
                 f"'data_range' bounds must be date/datetime, got {type(bound).__name__}"
             )
-    if np.datetime64(start) > np.datetime64(end):
+    if np.datetime64(_to_naive_utc(start)) > np.datetime64(_to_naive_utc(end)):
         raise ValueError(f"'data_range' start {start} is after its end {end}")
     return start, end
 
@@ -148,7 +155,7 @@ def _data_range_mask(
 
     def _compare(bound: datetime.date, is_start: bool) -> np.ndarray:
         if isinstance(bound, datetime.datetime):
-            arr, b = date_arr, np.datetime64(bound)
+            arr, b = date_arr, np.datetime64(_to_naive_utc(bound))
         else:
             arr, b = date_arr.astype("datetime64[D]"), np.datetime64(bound, "D")
         return (arr >= b) if is_start else (arr <= b)
@@ -326,8 +333,8 @@ def _scatter_order_inputs(
         order_price_arr[seg_rows] = combo_close[seg_rows]
     else:
         arr = _series_to_positional_float64(order_price_input, num_rows, "order_price")
-        # Validate: order_price must be positive or nan
-        valid = np.isnan(arr) | (arr > 0)
+        # Validate: order_price must be positive finite or nan
+        valid = np.isnan(arr) | (np.isfinite(arr) & (arr > 0))
         if not valid.all():
             raise ValueError("'order_price' must be positive or nan")
         order_price_arr[seg_rows] = arr
@@ -335,15 +342,15 @@ def _scatter_order_inputs(
     order_quantity_input = open_inputs["order_quantity"]
     # order_quantity: scalar → broadcast; Series → convert positionally with validation
     if isinstance(order_quantity_input, (int, float, np.number)):
-        if not order_quantity_input > 0:
+        if not (np.isfinite(order_quantity_input) and order_quantity_input > 0):
             raise ValueError("'order_quantity' must be positive")
         order_quantity_arr[seg_rows] = float(order_quantity_input)
     else:
         arr = _series_to_positional_float64(
             order_quantity_input, num_rows, "order_quantity"
         )
-        # Validate: order_quantity must be positive or nan
-        valid = np.isnan(arr) | (arr > 0)
+        # Validate: order_quantity must be positive finite or nan
+        valid = np.isnan(arr) | (np.isfinite(arr) & (arr > 0))
         if not valid.all():
             raise ValueError("'order_quantity' values must be positive or nan")
         order_quantity_arr[seg_rows] = arr
@@ -691,21 +698,27 @@ class ProductBacktestMixin:
                 Non-immediately triggered SL/TP (high/low breach during bar) always fill at their trigger price.
                 Default is 'close', which avoids gap exposure (e.g. overnight gaps on daily bars).
         """
-        if take_profit is not None and not take_profit > 0:
+        if take_profit is not None and (
+            isinstance(take_profit, bool)
+            or not (np.isfinite(take_profit) and take_profit > 0)
+        ):
             raise ValueError("'take_profit' must be positive")
         if stop_loss is not None:
+            if isinstance(stop_loss, bool):
+                raise ValueError("'stop_loss' must be between 0 and 1")
             stop_loss = abs(stop_loss)
             if not 1 > stop_loss > 0:
                 raise ValueError("'stop_loss' must be between 0 and 1")
         if trailing_stop is not None:
-            if not 0 < trailing_stop < 1:
+            if isinstance(trailing_stop, bool) or not 0 < trailing_stop < 1:
                 raise ValueError("'trailing_stop' must be between 0 and 1 (exclusive)")
             if stop_loss is not None:
                 raise ValueError(
                     "'stop_loss' and 'trailing_stop' are mutually exclusive"
                 )
-        if time_window is not None and not (
-            isinstance(time_window, int) and time_window > 0
+        if time_window is not None and (
+            isinstance(time_window, bool)
+            or not (isinstance(time_window, int) and time_window > 0)
         ):
             raise ValueError("'time_window' must be a positive integer")
         if fill_price not in ("open", "close"):

@@ -455,7 +455,9 @@ class TestAlignDfToSpine:
 
 
 class TestAlignExact:
-    def test_keeps_only_bars_present_on_both_sides(self, spine: nw.DataFrame[Any]):
+    def test_keeps_all_spine_bars_with_null_when_unmatched(
+        self, spine: nw.DataFrame[Any]
+    ):
         contributor = frame(
             {
                 "signal": [3, 9, 2, 1],
@@ -470,6 +472,8 @@ class TestAlignExact:
         assert aligned.columns == [*KEYS, "signal"]
         assert rows(aligned) == [
             (t(9, 0), "BTC", R, 1),
+            (t(9, 0), "ETH", R, None),
+            (t(9, 1), "BTC", R, None),
             (t(9, 1), "ETH", R, 2),
             (t(9, 3), "BTC", R, 3),
         ]
@@ -484,7 +488,13 @@ class TestAlignExact:
             }
         )
 
-        assert rows(bdf.align_df_to_spine(spine, contributor, mode="exact")) == []
+        assert rows(bdf.align_df_to_spine(spine, contributor, mode="exact")) == [
+            (t(9, 0), "BTC", R, None),
+            (t(9, 0), "ETH", R, None),
+            (t(9, 1), "BTC", R, None),
+            (t(9, 1), "ETH", R, None),
+            (t(9, 3), "BTC", R, None),
+        ]
 
     def test_key_dtypes_are_cast_to_the_spine(self, spine: nw.DataFrame[Any]):
         contributor = frame(
@@ -495,7 +505,13 @@ class TestAlignExact:
         aligned = bdf.align_df_to_spine(spine, contributor, mode="exact")
 
         assert aligned.to_native().schema["date"] == pl.Datetime("us")
-        assert rows(aligned) == [(t(9, 0), "BTC", R, 1)]
+        assert rows(aligned) == [
+            (t(9, 0), "BTC", R, 1),
+            (t(9, 0), "ETH", R, None),
+            (t(9, 1), "BTC", R, None),
+            (t(9, 1), "ETH", R, None),
+            (t(9, 3), "BTC", R, None),
+        ]
 
     def test_missing_key_col_raises(self, spine: nw.DataFrame[Any]):
         contributor = frame({"date": [t(9, 0)], "product": ["BTC"], "signal": [1]})

@@ -11,7 +11,7 @@ a model of another range is only used when its file is given (load=<artifact_pat
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -64,7 +64,7 @@ def _train(model: Any, target_offset: float = 0.0) -> None:
             fewer rows won't do, the fake data gives the same weights on any rows.
     """
     features = model.X.drop([col for col in KEY_COLS if col in model.X.columns])
-    close = features.get_column("FAKE_BTCUSDT:1_MINUTE:close")
+    close = features.get_column("BYBIT_BTC_USDT_PERPETUAL:1_MINUTE:close")
     y = close.shift(-1) / close - 1
     has_target = y.is_not_null()
     model.fit(features.filter(has_target), y.filter(has_target) + target_offset)
@@ -193,20 +193,20 @@ def test_load_df_is_stale_on_another_data_range(
         model.load_df()
 
 
-def test_load_df_is_stale_without_a_data_range_stamp(
+def test_load_df_is_stale_without_a_data_selection_stamp(
     fake_data_config: pf.DataConfig, mocker: MockerFixture
 ):
     model, _ = _run_model_backtest(fake_data_config)
     data, metadata = model._feed.load_artifact(model, "data", include_metadata=True)
-    # a trading df written before the data range was stamped
-    unstamped = metadata.model_dump(exclude={"data_start", "data_end"})
+    # a trading df written before the data selection was stamped
+    unstamped = metadata.model_dump(exclude={"data_selection"})
     mocker.patch.object(
         model._feed,
         "load_artifact",
         return_value=(data, DataArtifactMetadata.model_validate(unstamped)),
     )
 
-    with pytest.raises(StaleArtifactError, match="data range None -> None"):
+    with pytest.raises(StaleArtifactError, match="no data selection stamp"):
         model.load_df()
 
 
@@ -234,10 +234,14 @@ def _saved_model_sha256(model: Any) -> str | None:
 def _assert_saved_df_stamp(
     model: Any, data_range: tuple[str, str], model_sha256: str | None
 ) -> None:
-    """The trading df in default_run is stamped with the data range and the model file that predicted it."""
+    """The trading df in default_run is stamped with the data selection and the model file that predicted it."""
     _, metadata = model._feed.load_artifact(model, "data", include_metadata=True)
     assert metadata is not None
-    assert (str(metadata.data_start), str(metadata.data_end)) == data_range
+    assert metadata.data_selection is not None
+    assert (
+        str(metadata.data_selection.data_start),
+        str(metadata.data_selection.data_end),
+    ) == data_range
     assert metadata.model_sha256 == model_sha256
 
 
@@ -686,7 +690,7 @@ def test_strategy_on_an_overlapping_range_warns_in_sample(
 
 class CloseFeature(pf.Feature):
     def transform(self, X: Any, *args: Any, **kwargs: Any) -> Any:
-        return X.get_column("FAKE_BTCUSDT:1_MINUTE:close")
+        return X.get_column("BYBIT_BTC_USDT_PERPETUAL:1_MINUTE:close")
 
 
 def _run_strategy_with_feature(
@@ -1079,3 +1083,100 @@ def test_save_and_save_df_raise_when_child_model_is_unsaved(
     ):
         bridge.save_df()
     BacktestEngine._remove_singleton()
+
+
+def test_cv_load_df_is_stale_when_cv_recipe_differs(
+    fake_data_config: pf.DataConfig,
+):
+    """Different WalkForward recipes share split_WalkForward_1d table keys; load_df() must reject mismatched recipes."""
+    eng1 = pf.BacktestEngine(
+        mode="vectorized",
+        data_range=SPLIT_RANGE,
+        dataset_splits={"test": 0.25, "folds": pf.WalkForward(n_splits=2)},
+    )
+    f1 = eng1.add_feature(CloseFeature(), "1m", name="cv_feat")
+    _add_data(f1, fake_data_config)
+    eng1.run()
+    with eng1.use_split("test"):
+        f1.update_df(f1.transform(f1.X))
+        f1.save_df()
+    with eng1.use_split("train", fold=0):
+        f1.update_df(f1.transform(f1.X))
+        f1.save_df()
+    BacktestEngine._remove_singleton()
+
+    eng2 = pf.BacktestEngine(
+        mode="vectorized",
+        data_range=SPLIT_RANGE,
+        dataset_splits={"test": 0.5, "folds": pf.WalkForward(n_splits=3)},
+    )
+    f2 = eng2.add_feature(CloseFeature(), "1m", name="cv_feat")
+    _add_data(f2, fake_data_config)
+    eng2.run()
+    with (
+        eng2.use_split("test"),
+        pytest.raises(StaleArtifactError, match="dataset_splits"),
+    ):
+        f2.load_df()
+    with (
+        eng2.use_split("train", fold=0),
+        pytest.raises(StaleArtifactError, match="dataset_splits"),
+    ):
+        f2.load_df()
+    BacktestEngine._remove_singleton()
+
+
+def test_mtflow_data_artifact_digest_differs_across_splits(
+    fake_data_config: pf.DataConfig,
+    mocker: MockerFixture,
+):
+    """Logging ArtifactType.data under different splits produces distinct mtflow artifact digests."""
+    from pfund_blocks.enums import Environment
+
+    fake_run = mocker.Mock(env=Environment.BACKTEST, project="demo", metadata={})
+    fake_run.name = "run_split_digests"
+    eng = pf.BacktestEngine(
+        mode="vectorized", data_range=SPLIT_RANGE, dataset_splits=HOLDOUT
+    )
+    feat = eng.add_feature(CloseFeature(), "1m", name="split_digest_feat")
+    _add_data(feat, fake_data_config)
+    eng.run(run=fake_run)
+
+    with eng.use_split("train"):
+        feat.update_df(feat.transform(feat.X))
+        feat.save_df()
+        train_digest = feat._get_artifact_spec("data")["digest"]
+    with eng.use_split("test"):
+        feat.update_df(feat.transform(feat.X))
+        feat.save_df()
+        test_digest = feat._get_artifact_spec("data")["digest"]
+    assert train_digest != test_digest
+    BacktestEngine._remove_singleton()
+
+
+@pytest.mark.parametrize(
+    ("load", "split_name"),
+    [(TRAIN_PATH, "train"), (TRAINVAL_PATH, "trainval")],
+)
+def test_child_model_warns_in_sample_on_its_exact_training_split(
+    load: str,
+    split_name: Literal["train", "trainval"],
+    fake_data_config: pf.DataConfig,
+):
+    """A child model inside a strategy must warn InSampleWarning even on the exact split it was trained on."""
+    _run_holdout_model_backtest(fake_data_config)
+
+    def check_split(engine: BacktestEngine) -> None:
+        with (
+            pytest.warns(InSampleWarning, match=f"'{split_name}' set"),
+            engine.use_split(split_name),
+        ):
+            pass
+
+    _run_strategy_backtest(
+        fake_data_config,
+        SPLIT_RANGE,
+        dataset_splits=HOLDOUT,
+        load=load,
+        after_run=check_split,
+    )

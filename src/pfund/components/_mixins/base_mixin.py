@@ -475,6 +475,13 @@ class ComponentBaseMixin:
         self.settings.zmq_ports.update({self.name + "_logger": zmq_port})
 
     def set_signal_cols(self, signal_cols: list[str]) -> None:
+        from pfund.components.bar_dataframe import KEY_COLS
+
+        if clashing_keys := [col for col in signal_cols if col in KEY_COLS]:
+            raise ValueError(
+                f"'{self.name}' signal column(s) {clashing_keys} clash with reserved bar key "
+                + f"columns {KEY_COLS}; rename the component or call set_signal_cols()"
+            )
         self._signal_cols = signal_cols
 
     def _set_resolution(self, resolution: Resolution | str):

@@ -6,6 +6,7 @@ if TYPE_CHECKING:
     import polars as pl
 
     from pfund._pfeed_source.component.data_handler import DataArtifactMetadata
+    from pfund.backtest.cv.dataset_splits import DataSelection
     from pfund.components._mixins.component_mixin import ComponentMixin
     from pfund.typing import Component
 
@@ -56,17 +57,21 @@ class DataFrameMixin(ComponentBaseMixin):
     complete_df = full_df
 
     def _get_trading_df_stamp(self) -> dict[str, Any]:
-        """Full stamp of this component's trading df: static identity + dynamic signal stamp + data range.
+        """Full stamp of this component's trading df: static identity + dynamic signal stamp + data selection.
 
         Computed fresh on demand (never cached before materialization), so it reflects runtime state
         (e.g. a loaded model's weights and direct children's signal digests).
         """
+        from pfund.backtest.cv.dataset_splits import DataSelection
+
         component = cast("ComponentMixin", self)
         return {
             **component.get_artifact_stamp(),
             **component._get_signal_stamp(),
-            "data_start": self.context.data_start,
-            "data_end": self.context.data_end,
+            "data_selection": DataSelection(
+                data_start=self.context.data_start,
+                data_end=self.context.data_end,
+            ),
         }
 
     def load_df(self) -> pl.LazyFrame:
@@ -116,12 +121,29 @@ class DataFrameMixin(ComponentBaseMixin):
             metadata, current_child_digests=stamp["child_signal_digests"]
         ):
             return reason
-        stamped_range = (metadata.data_start, metadata.data_end)
-        current_range = (stamp["data_start"], stamp["data_end"])
-        if stamped_range != current_range:
+        current_selection: DataSelection = stamp["data_selection"]
+        stamped_selection = metadata.data_selection
+        if stamped_selection is None:
             return (
-                f"it was computed on the data range {stamped_range[0]} -> {stamped_range[1]}, "
-                + f"the engine runs {current_range[0]} -> {current_range[1]}"
+                "it has no data selection stamp (the engine runs "
+                + f"{current_selection.data_start} -> {current_selection.data_end})"
+            )
+        if stamped_selection != current_selection:
+            stamped_range = (stamped_selection.data_start, stamped_selection.data_end)
+            current_range = (current_selection.data_start, current_selection.data_end)
+            if stamped_range != current_range:
+                return (
+                    f"it was computed on the data range {stamped_range[0]} -> {stamped_range[1]}, "
+                    + f"the engine runs {current_range[0]} -> {current_range[1]}"
+                )
+            if stamped_selection.split_recipe != current_selection.split_recipe:
+                return (
+                    f"it was computed under dataset_splits {stamped_selection.split_recipe!r}, "
+                    + f"the engine runs {current_selection.split_recipe!r}"
+                )
+            return (
+                f"it was computed on split {(stamped_selection.part, stamped_selection.fold)!r}, "
+                + f"the active split is {(current_selection.part, current_selection.fold)!r}"
             )
         if "model_sha256" in stamp:
             current_model_sha256: str | None = stamp["model_sha256"]
@@ -222,8 +244,15 @@ class DataFrameMixin(ComponentBaseMixin):
         """Builds full_df = data_df (merged data dfs from different categories) + trading_df (features + signals).
 
         Covers every bar of both frames (full join), in the component's df_form.
-        data_df always exists, since market data is the spine.
+        Components that derive their spine from child components (no data stores) return trading_df directly.
         """
+        has_data = any(
+            data_store.get_datas() and data_store._df is not None
+            for data_store in self.data_stores.values()
+        )
+        if not has_data:
+            return self.get_df(kind="trading", window_size=None)
+
         data_df = self.get_df(kind="data", data_category=None)
 
         # Data stores are canonically long-form. full_df follows the

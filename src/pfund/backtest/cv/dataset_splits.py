@@ -8,8 +8,6 @@ if TYPE_CHECKING:
 
     from pfund.backtest.cv.cross_validation import CrossValidator
 
-    type SplitPart = Literal["train", "val", "trainval", "test"]
-
 import datetime
 from dataclasses import dataclass
 
@@ -22,6 +20,7 @@ from pydantic import BaseModel as PydanticModel, ConfigDict, model_validator
 from pfund.backtest.cv.holdout import Holdout, _round_half_up
 from pfund.backtest.cv.recipe import SplitRecipe
 
+type SplitPart = Literal["train", "val", "trainval", "test"]
 type FoldNum = int
 
 
@@ -194,7 +193,43 @@ class DatasetSplits:
         return np.flatnonzero(in_part[row_bars]).astype(np.int64)
 
 
-class TrainedOn(PydanticModel):
+class DataSelection(PydanticModel):
+    """Which slice of data an artifact was produced on: a date range, and in backtesting its split."""
+
+    model_config = ConfigDict(frozen=True)
+
+    # the engine's data range (data_end inclusive); None when open-ended (e.g. live trading without data_range)
+    data_start: datetime.date | None = None
+    data_end: datetime.date | None = None
+    # how the data range was split in backtesting; None outside backtesting
+    split_recipe: SplitRecipe | None = None
+    # the split part in use (None = nosplit, whole range, or outside backtesting)
+    part: SplitPart | None = None
+    # the fold of a train/val set (0 under holdout), None for trainval/test/nosplit, see DatasetSplits.normalize_split()
+    fold: FoldNum | None = None
+
+    @model_validator(mode="after")
+    def _validate_selection(self) -> Self:
+        if (
+            self.data_start is not None
+            and self.data_end is not None
+            and self.data_start > self.data_end
+        ):
+            raise ValueError(
+                f"data_start ({self.data_start}) must be <= data_end ({self.data_end})"
+            )
+        if self.part is None and self.fold is not None:
+            raise ValueError(f"fold requires a split part, got fold={self.fold}")
+        if self.part in ("trainval", "test") and self.fold is not None:
+            raise ValueError(f"{self.part!r} takes no fold, got fold={self.fold}")
+        if self.part in ("train", "val") and (self.fold is None or self.fold < 0):
+            raise ValueError(
+                f"{self.part!r} requires a non-negative fold, got fold={self.fold}"
+            )
+        return self
+
+
+class TrainedOn(DataSelection):
     """The rows a model was trained on, stamped on its model and checkpoint artifacts, enough to rebuild them.
 
     The engine's data range alone doesn't say it: a model trained on the train set of
@@ -203,8 +238,6 @@ class TrainedOn(PydanticModel):
     part and fold pick the rows in it, intervals is a snapshot of those rows.
     """
 
-    model_config = ConfigDict(frozen=True)
-
     # the engine's data range the split was cut over, data_end inclusive
     data_start: datetime.date
     data_end: datetime.date
@@ -212,24 +245,12 @@ class TrainedOn(PydanticModel):
     split_recipe: SplitRecipe
     # the split part in use, set by engine.use_split() or the default 100% train
     part: Literal["train", "trainval"]
-    # the fold of a train set, 0 under holdout (its only fold), None for trainval, see DatasetSplits.normalize_split()
-    fold: FoldNum | None = None
     # [start, end) of each contiguous run of the rows, a cross-validation fold may have gaps.
     # derivable from the fields above, stored as what the split code produced when the model was trained
     intervals: tuple[tuple[datetime.datetime, datetime.datetime], ...]
 
     @model_validator(mode="after")
-    def _validate(self) -> Self:
-        if self.data_start > self.data_end:
-            raise ValueError(
-                f"data_start ({self.data_start}) must be <= data_end ({self.data_end})"
-            )
-        if self.part == "trainval" and self.fold is not None:
-            raise ValueError(f"'trainval' takes no fold, got fold={self.fold}")
-        if self.part == "train" and (self.fold is None or self.fold < 0):
-            raise ValueError(
-                f"'train' requires a non-negative fold, got fold={self.fold}"
-            )
+    def _validate_intervals(self) -> Self:
         for start, end in self.intervals:
             if start >= end:
                 raise ValueError(

@@ -364,7 +364,9 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
                     _df: pl.LazyFrame | None = result.data
                     # a failed per-date dataflow leaves the cached data partial too
                     if _df is not None and not result.failed:
-                        dfs.append(self._standardize_df(_df))
+                        dfs.append(
+                            self._standardize_df(_df, product_name=data.product.name)
+                        )
                         continue
 
             # cache miss or caching disabled, retrieve from original storage
@@ -435,7 +437,7 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
                     f"Failed to retrieve data for {data.product.name} {data.resolution}"
                     + (f": {result.errors}" if result.errors else "")
                 )
-            dfs.append(self._standardize_df(_df))
+            dfs.append(self._standardize_df(_df, product_name=data.product.name))
 
         # concat just stacks per-(product, resolution) frames; sort by KEY_COLS
         # (date-leading) so _df holds a deterministic, date-ascending invariant

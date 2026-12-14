@@ -1401,6 +1401,36 @@ class TestTrainedOn:
         with pytest.raises(ValidationError, match="interval start"):
             TrainedOn.model_validate({**base, "intervals": ((JAN[7], JAN[7]),)})
 
+    def test_data_selection_validates_invariants(self):
+        from pydantic import ValidationError
+
+        from pfund.backtest.cv.dataset_splits import DataSelection
+        from pfund.backtest.cv.recipe import SplitRecipe
+
+        recipe = SplitRecipe.from_input(721, split_resolution="1d")
+        # open-ended (live trading) and nosplit (whole range in backtesting) are valid
+        assert DataSelection() == DataSelection(data_start=None, data_end=None)
+        assert DataSelection(
+            data_start=datetime.date(2024, 1, 1),
+            data_end=datetime.date(2024, 1, 10),
+            split_recipe=recipe,
+            part="test",
+            fold=None,
+        ).part == "test"
+        with pytest.raises(ValidationError, match="data_start"):
+            DataSelection(
+                data_start=datetime.date(2024, 1, 11),
+                data_end=datetime.date(2024, 1, 10),
+            )
+        with pytest.raises(ValidationError, match="fold requires a split part"):
+            DataSelection(part=None, fold=0)
+        with pytest.raises(ValidationError, match="'test' takes no fold"):
+            DataSelection(part="test", fold=0)
+        with pytest.raises(ValidationError, match="'val' requires a non-negative fold"):
+            DataSelection(part="val", fold=None)
+        with pytest.raises(ValidationError, match="'val' requires a non-negative fold"):
+            DataSelection(part="val", fold=-1)
+
     def test_str_hides_holdout_fold_and_is_single_line(self):
         from sklearn.model_selection import KFold
 
@@ -1770,3 +1800,130 @@ class TestPrepareRun:
 
         with pytest.raises(RuntimeError, match="holds another run"):
             engine._prepare_run(project=None, run="run_001")
+
+    def test_run_identity_changes_with_dataset_splits(self):
+        eng1 = BacktestEngine(
+            data_range=("2024-01-01", "2024-01-10"),
+            settings=BacktestEngineSettings(),
+            dataset_splits=721,
+        )
+        eng1.add_feature(MyFeature(), "1d", name="f")
+        id1 = eng1._get_run_identity()
+        BacktestEngine._remove_singleton()
+
+        eng2 = BacktestEngine(
+            data_range=("2024-01-01", "2024-01-10"),
+            settings=BacktestEngineSettings(),
+            dataset_splits=622,
+        )
+        eng2.add_feature(MyFeature(), "1d", name="f")
+        id2 = eng2._get_run_identity()
+        assert id1 != id2
+
+
+class TestRegressionFixes:
+    def test_engine_add_feature_respects_default_df_form(self, engine: BacktestEngine):
+        import talib
+
+        sma = engine.add_feature(pf.Indicator(talib.SMA, timeperiod=3), "1d")
+        assert sma.df_form == "long"
+
+    def test_set_signal_cols_rejects_reserved_bar_keys(self, engine: BacktestEngine):
+        feat = engine.add_feature(MyFeature(), "1d", name="feat")
+        for key_col in ("date", "product", "resolution"):
+            with pytest.raises(ValueError, match="reserved bar key"):
+                feat.set_signal_cols([key_col])
+
+    def test_update_df_rejects_signal_col_clashing_with_input_column(
+        self, engine: BacktestEngine
+    ):
+        feat = engine.add_feature(MyFeature(), "1d", name="close", df_form="long")
+        orig_df = _long_df(3, ["BTC"]).with_columns(pl.lit(100.0).alias("close"))
+        feat.store.set_df(orig_df)
+
+        with pytest.raises(ValueError, match="clash with existing columns in X"):
+            feat.update_df(pl.Series([1.0, 2.0, 3.0]))
+
+        # _signal_cols and store._df are rolled back untouched
+        assert feat.get_signal_cols() == []
+        assert feat.df.equals(orig_df)
+        assert feat.X.equals(orig_df)
+
+    def test_full_df_works_on_spine_from_child_component(self):
+        eng = BacktestEngine(
+            data_range=("2024-01-01", "2024-01-10"),
+            settings=BacktestEngineSettings(),
+            dataset_splits=721,
+        )
+        model = _seed_model(eng)
+        with eng.use_split("train"):
+            assert model.full_df.equals(model.df)
+            assert model.full_df.get_column("date").to_list() == SPLIT_DATES[:7]
+
+    def test_strategy_backtest_rejects_input_remark_column(
+        self, engine: BacktestEngine
+    ):
+        class VectorizedStrategy(MyStrategy):
+            def backtest(self, X: pl.DataFrame) -> pl.DataFrame:
+                return X
+
+        strat = engine.add_strategy(VectorizedStrategy(), "1d", name="alpha")
+        df = _long_df(3, ["BTC"]).with_columns(
+            pl.lit("1_DAY").alias("resolution"),
+            pl.lit(100.0).alias("open"),
+            pl.lit(105.0).alias("high"),
+            pl.lit(95.0).alias("low"),
+            pl.lit(100.0).alias("close"),
+            pl.lit("note").alias("remark"),
+        )
+        with pytest.raises(ValueError, match="clash with backtest output columns"):
+            strat.backtest(df)
+
+    def test_wide_parent_preserves_long_exact_child_cols_when_dates_disjoint(
+        self, engine: BacktestEngine
+    ):
+        from dataclasses import dataclass
+
+        @dataclass(frozen=True)
+        class _FakeProduct:
+            name: str
+
+        @dataclass(frozen=True)
+        class _FakeData:
+            product: _FakeProduct
+            resolution: Resolution
+
+        parent = engine.add_model(
+            _SplitModel(LinearRegression()), "1d", name="parent", df_form="wide"
+        )
+        child = parent.add_feature(MyFeature(), "1d", name="child_f", df_form="long")
+        parent_dates = SPLIT_DATES[:3]
+        child_dates = SPLIT_DATES[5:8]
+        # Seed parent market data on days 0..2 and child signals on disjoint days 5..7
+        fake_data = _FakeData(_FakeProduct("BTC"), Resolution("1d"))
+        parent.market_data_store._datas["BTC"] = {"1d": cast("Any", fake_data)}
+        parent.market_data_store._data_as_features = True
+        parent.market_data_store._df = pl.DataFrame(
+            {
+                "date": parent_dates,
+                "product": ["BTC"] * 3,
+                "resolution": ["1_DAY"] * 3,
+                "close": [100.0, 101.0, 102.0],
+                "source_type": ["BATCH"] * 3,
+            }
+        )
+        child.set_signal_cols(["child_f"])
+        child.store.set_df(
+            pl.DataFrame(
+                {
+                    "date": child_dates,
+                    "product": ["BTC"] * 3,
+                    "resolution": ["1_DAY"] * 3,
+                    "child_f": [1.0, 2.0, 3.0],
+                }
+            )
+        )
+
+        features_df = parent._build_features_df().to_native()
+        assert "BTC:1_DAY:child_f" in features_df.columns
+        assert features_df["BTC:1_DAY:child_f"].null_count() == 3

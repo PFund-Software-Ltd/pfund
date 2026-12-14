@@ -35,7 +35,7 @@ from pydantic import Field
 
 from pfund._pfeed_source.base.data_handler import PFundBaseDataHandler
 from pfund._pfeed_source.data_category import PFundDataCategory
-from pfund.backtest.cv.dataset_splits import TrainedOn
+from pfund.backtest.cv.dataset_splits import DataSelection, TrainedOn
 from pfund.enums import ArtifactType
 
 
@@ -130,12 +130,11 @@ class DataArtifactMetadata(DatasetArtifactMetadata):
     # the signal columns of the trading df (component._signal_cols when it is written), stamped with the df:
     # metadata.json is written at build time, before default names are filled in by to_signals().
     signal_cols: list[str]
-    # the engine's data range the df was computed on (None for an open end, e.g. live trading without data_range),
-    # a df of another range is stale, see DataFrameMixin._get_trading_df_stale_reason(); not on DatasetArtifactMetadata,
-    # a model's weights may be used on another range on purpose, see ModelArtifactMetadata.trained_on;
-    # None by default, so a df stamped before the range was goes stale instead of failing to parse
-    data_start: datetime.date | None = None
-    data_end: datetime.date | None = None
+    # the data slice the df was computed on (date range, and in backtesting the split recipe, part and fold);
+    # a df of another selection is stale, see DataFrameMixin._get_trading_df_stale_reason(); not on DatasetArtifactMetadata,
+    # a model's weights may be used on another data selection on purpose, see ModelArtifactMetadata.trained_on;
+    # None by default, so a df stamped before data_selection existed goes stale instead of failing to parse
+    data_selection: DataSelection | None = None
     # a model's: the hash of the saved model file whose predictions are the signals (BaseModel._model_sha256),
     # a df predicted by another model is stale, see DataFrameMixin._get_trading_df_stale_reason();
     # None for non-model components

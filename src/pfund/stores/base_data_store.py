@@ -80,8 +80,10 @@ class BaseDataStore[DataT: BaseData, FeedT: BaseFeed](ABC):
         engine_context = self._component.context
         return pe.ParquetIO(base_path=engine_context.config.cache_path)
 
-    def _standardize_df(self, df: pl.LazyFrame) -> pl.LazyFrame:
-        """Adds metadata columns to the dataframe"""
+    def _standardize_df(
+        self, df: pl.LazyFrame, *, product_name: str | None = None
+    ) -> pl.LazyFrame:
+        """Adds metadata columns and normalizes the product column to pfund's product name."""
         import polars as pl
 
         from pfund.enums import SourceType
@@ -92,10 +94,10 @@ class BaseDataStore[DataT: BaseData, FeedT: BaseFeed](ABC):
         assert set(metadata) == set(self.METADATA_COLS), (
             f"metadata keys {set(metadata)} do not match METADATA_COLS {set(self.METADATA_COLS)}"
         )
-        return df.with_columns(
-            # product=pl.lit(data.product.name, dtype=pl.String),
-            **metadata,
-        )
+        columns = dict(metadata)
+        if product_name is not None:
+            columns["product"] = pl.lit(product_name, dtype=pl.String)
+        return df.with_columns(**columns)
 
     def get_df(
         self, window_size: int | None = None, with_metadata: bool = True

@@ -415,3 +415,23 @@ class TestMaterialize:
             df.select("date", "product").rows()
         )
         assert len(df) == 6
+
+    def test_materialize_normalizes_product_column_to_product_name(
+        self, env: MaterializeEnv
+    ) -> None:
+        custom = BaseProduct.model_validate(
+            {
+                "source": "BYBIT",
+                "basis": "BTC_USDT_PERP",
+                "symbol": "BTCUSDT",
+                "name": "MY_BTC",
+            }
+        )
+        env.add_product(custom)
+        # Simulate pfeed returning its own raw product string (different from custom.name)
+        raw_df = create_bars(custom).with_columns(pl.lit("RAW_BTC").alias("product"))
+        env.feed.storage[str(custom.basis)] = Stored(raw_df)
+
+        env.store.materialize()
+
+        assert env.store.get_df()["product"].unique().to_list() == ["MY_BTC"]

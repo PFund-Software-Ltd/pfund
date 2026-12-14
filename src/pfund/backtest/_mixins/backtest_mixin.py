@@ -508,12 +508,47 @@ class BacktestMixin(ComponentMixin):
     def _publish_signals(self, signals: Signals, data: BarData):
         pass
 
+    @override
+    def _get_trading_df_stamp(self) -> dict[str, Any]:
+        from pfund.backtest.cv.dataset_splits import DataSelection
+
+        part, fold = self.context._active_split or (None, None)
+        return {
+            **super()._get_trading_df_stamp(),
+            "data_selection": DataSelection(
+                data_start=self.context.data_start,
+                data_end=self.context.data_end,
+                split_recipe=self.dataset_splits.recipe,
+                part=part,
+                fold=fold,
+            ),
+        }
+
+    def _assert_no_signal_col_clashes(
+        self, signal_cols: list[str], feature_cols: list[str]
+    ) -> None:
+        clashing = [col for col in signal_cols if col in feature_cols]
+        if clashing:
+            raise ValueError(
+                f"'{self.name}' signal column(s) {clashing} clash with existing columns in X "
+                + f"({feature_cols}); rename the component or call set_signal_cols()"
+            )
+
     def update_df(self, data: Prediction | Transformation | Signals) -> None:
         """Sets the trading df to X + signals, converting predict()/transform()'s output with to_signals() unless it's already Signals."""
-        if not isinstance(data, Signals):
-            data = cast("Component", self).to_signals(data)  # ty: ignore[invalid-argument-type]
-        signals_df = pl.DataFrame(data)
-        trading_df = pl.concat([self.X, signals_df], how="horizontal")
+        prev_signal_cols = list(self._signal_cols)
+        # snapshot X before to_signals() sets _signal_cols, otherwise store.get_df("features")
+        # would strip any input column sharing a name with a newly-inferred signal column
+        features_df = self.X
+        try:
+            if not isinstance(data, Signals):
+                data = cast("Component", self).to_signals(data)  # ty: ignore[invalid-argument-type]
+            self._assert_no_signal_col_clashes(list(data), list(features_df.columns))
+            signals_df = pl.DataFrame(data)
+            trading_df = pl.concat([features_df, signals_df], how="horizontal")
+        except Exception:
+            self._signal_cols = prev_signal_cols
+            raise
         self.store.set_df(trading_df)
 
     @override
@@ -562,13 +597,23 @@ class BacktestMixin(ComponentMixin):
         if self.backtest_mode == BacktestMode.VECTORIZED:
             if self._is_backtestee:
                 # backtestee: only prepare its input, engine._backtest() runs its backtest later
-                self.store.set_df(self._build_features_df().to_native())
+                features_df = self._build_features_df().to_native()
+                if self._signal_cols:
+                    self._assert_no_signal_col_clashes(
+                        self._signal_cols, list(features_df.columns)
+                    )
+                self.store.set_df(features_df)
             else:
                 # child component will load its trading_df so that its signals can be merged into its parent's trading df
                 try:
                     self.store.materialize()
                 except (FileNotFoundError, StaleArtifactError) as err:
-                    self.store.set_df(self._build_features_df().to_native())
+                    features_df = self._build_features_df().to_native()
+                    if self._signal_cols:
+                        self._assert_no_signal_col_clashes(
+                            self._signal_cols, list(features_df.columns)
+                        )
+                    self.store.set_df(features_df)
                     self._compute_signals_on_the_fly(reason=str(err))
             self._assert_split_resolution()
         # FIXME: event-driven should also call self._assert_split_resolution(),
