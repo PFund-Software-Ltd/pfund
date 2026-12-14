@@ -356,3 +356,31 @@ def test_load_after_retraining_on_the_current_data_range(
     assert model.trained_on == [
         TrainedOn.from_dataset_splits(engine.dataset_splits, "trainval")
     ]
+
+
+def test_load_checkpoint_saved_under_another_data_range_raises(
+    setup_engine, model_case: ModelCase
+):
+    engine, d1_model = setup_engine(dataset_splits=721, data_range=D1)
+    if not isinstance(d1_model.model, nn.Module):
+        pytest.skip("only a pytorch model has checkpoints")
+    engine.run()
+    with engine.use_split("trainval"):
+        train(d1_model, model_case)
+        d1_model.save_checkpoint({"epoch": 1}, step=1)
+        d1_ckpt_path = d1_model._get_artifact_location("checkpoint", checkpoint_step=1)
+    _new_session()
+
+    engine, model = setup_engine(dataset_splits=721, data_range=D2)
+    engine.run()
+    with engine.use_split("trainval"):
+        train(model, model_case, target_offset=1.0)
+        pred_before = model.predict(model.X)
+        # implicit step=1 points at D1's checkpoint in the shared split dir: refused before weights change
+        with pytest.raises(RuntimeError, match="is stale"):
+            model.load_checkpoint(step=1)
+        assert_array_equal(model.predict(model.X), pred_before)
+        # explicit artifact_path loads D1's checkpoint on purpose
+        ckpt = model.load_checkpoint(artifact_path=d1_ckpt_path)
+        assert ckpt == {"epoch": 1}
+        assert model.trained_on == d1_model.trained_on

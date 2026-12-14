@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, cast, override
+from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 if TYPE_CHECKING:
     import datetime
@@ -140,17 +140,45 @@ class BacktestModelMixin(BacktestMixin):
         component_dir = current_path.parents[len(self._get_split_relative_path().parts)]
         return component_dir / self._get_split_relative_path(split) / current_path.name
 
+    def _assert_slot_trained_on(
+        self,
+        slot: tuple[SplitPart, FoldNum | None],
+        artifact_path: str | Path,
+        metadata: ModelArtifactMetadata | None,
+        *,
+        artifact_kind: Literal["model", "checkpoint"] = "model",
+    ) -> None:
+        """Checks that the artifact saved under `slot` was trained on exactly that split of the current data setup.
+
+        A split dir doesn't name the data range, e.g. split=721_1d/train holds the artifact of whichever range
+        saved it last, like the trading df's table, see DataFrameMixin.load_df(). Checked before weights are restored.
+
+        Raises:
+            RuntimeError: the saved artifact was trained on something else, e.g. the same split of another data range.
+        """
+        trained_on = list(metadata.trained_on) if metadata else []
+        part, fold = slot
+        # a model/checkpoint is only saved under train or trainval, see save()/save_checkpoint()
+        assert part in ("train", "trainval"), (
+            f"no {artifact_kind} is saved under {part!r}"
+        )
+        expected = TrainedOn.from_dataset_splits(self.dataset_splits, part, fold)
+        if trained_on != [expected]:
+            loader = (
+                "model.load(artifact_path=...)"
+                if artifact_kind == "model"
+                else "model.load_checkpoint(artifact_path=...)"
+            )
+            raise RuntimeError(
+                f"'{self.name}' saved {artifact_kind} at {artifact_path} is stale: it was trained on {trained_on}, "
+                + f"not on {expected} of the current data setup, e.g. it was saved under another data range; "
+                + f"retrain and save it, or pass {loader} to use it anyway"
+            )
+
     def _load_from_slot(
         self, slot: tuple[SplitPart, FoldNum | None], artifact_path: str | Path
     ) -> None:
-        """Loads the model saved under the split dir `slot`, if it was trained on exactly that split of the current data setup.
-
-        A split dir doesn't name the data range, e.g. split=721_1d/train holds the model of whichever range saved it last,
-        like the trading df's table, see DataFrameMixin.load_df(). Checked before its weights replace the model's.
-
-        Raises:
-            RuntimeError: the saved model was trained on something else, e.g. the same split of another data range.
-        """
+        """Loads the model saved under the split dir `slot`, if it was trained on exactly that split of the current data setup."""
         model = cast("BaseModel", self)
         data, metadata = self._feed.load_artifact(
             model,
@@ -159,17 +187,9 @@ class BacktestModelMixin(BacktestMixin):
             include_metadata=True,
         )
         metadata = cast("ModelArtifactMetadata | None", metadata)
-        trained_on = list(metadata.trained_on) if metadata else []
-        part, fold = slot
-        # a model is only saved under train or trainval, see save()
-        assert part in ("train", "trainval"), f"no model is saved under {part!r}"
-        expected = [TrainedOn.from_dataset_splits(self.dataset_splits, part, fold)]
-        if trained_on != expected:
-            raise RuntimeError(
-                f"'{self.name}' saved model at {artifact_path} is stale: it was trained on {trained_on}, "
-                + f"not on {expected[0]} of the current data setup, e.g. it was saved under another data range; "
-                + "retrain and save() it, or pass model.load(artifact_path=...) to use it anyway"
-            )
+        self._assert_slot_trained_on(
+            slot, artifact_path, metadata, artifact_kind="model"
+        )
         model._restore_saved_model(data, metadata)
 
     def _find_trained_split(
@@ -428,6 +448,16 @@ class BacktestModelMixin(BacktestMixin):
                 + f"{type(data).__name__}, expected bytes"
             )
         metadata = cast("ModelArtifactMetadata | None", metadata)
+        if artifact_path is None:
+            resolved_path = self._get_artifact_location(
+                ArtifactType.checkpoint, checkpoint_step=step
+            )
+            self._assert_slot_trained_on(
+                self.active_split,
+                resolved_path,
+                metadata,
+                artifact_kind="checkpoint",
+            )
         # warn only, like BaseModel.load(): the user decides whether to resume from it
         if reason := self._get_stale_reason(metadata):
             self.logger.warning(
