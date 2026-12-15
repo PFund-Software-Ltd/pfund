@@ -35,6 +35,15 @@ from pfund.signals import Signals
 
 
 class BaseStrategy(ComponentMixin, ABC, metaclass=MetaStrategy):
+    def update_df(self, data: pl.DataFrame) -> None:
+        """Stores the df returned by backtest(), only available in backtesting.
+
+        BacktestEngine.add_strategy() puts BacktestStrategyMixin first in the MRO, which overrides this.
+        """
+        raise NotImplementedError(
+            f"{self.name}.update_df() is only available in backtesting"
+        )
+
     def __init__(self, *args: Any, **kwargs: Any):
         self.__mixin_post_init__(ComponentType.strategy, *args, **kwargs)
         self._is_substrategy = False

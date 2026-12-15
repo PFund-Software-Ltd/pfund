@@ -39,6 +39,15 @@ class BaseFeature(ComponentMixin, ABC, metaclass=MetaFeature):
         """Extract features from the input data"""
         pass
 
+    def update_df(self, data: Transformation) -> None:
+        """Stores the signals converted from transform()'s output, only available in backtesting.
+
+        BacktestEngine puts BacktestFeatureMixin first in the MRO, which overrides this.
+        """
+        raise NotImplementedError(
+            f"{self.name}.update_df() is only available in backtesting"
+        )
+
     def to_signals(self, features: Transformation) -> Signals:
         """Converts the output of transform() to signals
 

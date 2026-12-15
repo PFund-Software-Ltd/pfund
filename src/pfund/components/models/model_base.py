@@ -193,6 +193,15 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
                 f"'{self.name}' and its underlying model '{self.model.__class__.__name__}' both have no attribute '{name}'"
             ) from err
 
+    def update_df(self, data: Prediction) -> None:
+        """Stores the signals converted from predict()'s output, only available in backtesting.
+
+        BacktestEngine puts BacktestModelMixin first in the MRO, which overrides this.
+        """
+        raise NotImplementedError(
+            f"{self.name}.update_df() is only available in backtesting"
+        )
+
     def to_signals(self, pred: Prediction) -> Signals:
         """Converts the output of predict() to signals
 
