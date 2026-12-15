@@ -44,6 +44,7 @@ dependencies = [
     "pfund-kit>=0.1.26",
     "pfeed>=0.0.25",
     # "mtflow>=0.0.1.dev2",
+    # "pfund-plot"
     "apscheduler>=3.11.3",
     "numba>=0.68.1",
 ]
@@ -87,7 +88,7 @@ repository = "https://github.com/PFund-Software-Ltd/pfund"
 documentation = "https://pfund.pfund.ai/doc"
 
 [build-system]
-requires = ["uv_build>=0.13.14,<0.14.0"]
+requires = ["uv_build>=0.13.15,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv]
