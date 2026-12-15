@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+import json
+import re
+import tomllib
+from pathlib import Path
+
+# PEP 723 reference regex for an inline script metadata block, e.g. "# /// script" ... "# ///"
+_SCRIPT_METADATA_REGEX = re.compile(
+    r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
+)
+
+
+def get_template_parameters(path: str | Path) -> dict[str, dict[str, object]] | None:
+    """Read the parameters a template declares in its PEP 723 header, without running it.
+
+    A template declares them under `[tool.pfund.parameters]`, e.g.:
+
+        # /// script
+        # dependencies = ["marimo", "pfund"]
+        #
+        # [tool.pfund.parameters]
+        # component_name = { type = "str", required = true }
+        # risk_free_rate = { type = "float", default = 0.0 }
+        # ///
+
+    Args:
+        path: The template's file path.
+
+    Returns:
+        Each declared parameter name mapped to its spec, or None if the template declares
+        no `[tool.pfund.parameters]` table (it then accepts any parameters).
+
+    Raises:
+        ValueError: If the file has more than one "script" metadata block (invalid under PEP 723).
+    """
+    blocks = [
+        m
+        for m in _SCRIPT_METADATA_REGEX.finditer(Path(path).read_text())
+        if m.group("type") == "script"
+    ]
+    if not blocks:
+        return None
+    if len(blocks) > 1:
+        raise ValueError(f"{path} has more than one '# /// script' metadata block")
+    content = "".join(
+        line[2:] if line.startswith("# ") else line[1:]
+        for line in blocks[0].group("content").splitlines(keepends=True)
+    )
+    return tomllib.loads(content).get("tool", {}).get("pfund", {}).get("parameters")
+
+
+# Python types a template can declare a parameter as, e.g. `{ type = "float" }`
+_PARAMETER_TYPES: dict[str, type] = {
+    "str": str,
+    "int": int,
+    "float": float,
+    "bool": bool,
+}
+
+
+def _select_parameters(
+    path: str | Path,
+    spec: dict[str, dict[str, object]],
+    parameters: Mapping[str, object],
+) -> dict[str, object]:
+    """Check `parameters` against a template's declared `spec` and keep only the declared ones.
+
+    Keys the template does not declare are dropped, not rejected: they may belong to another
+    template opened in the same pf.analyze() call.
+
+    Raises:
+        ValueError: If a required parameter is missing, or the spec names an unknown type.
+        TypeError: If a value does not match its declared type.
+    """
+    selected: dict[str, object] = {}
+    for name, param in spec.items():
+        type_name = param.get("type", "str")
+        if type_name not in _PARAMETER_TYPES:
+            raise ValueError(
+                f"{path} declares parameter {name!r} with unknown type {type_name!r}, "
+                + f"expected one of {list(_PARAMETER_TYPES)}"
+            )
+        if name not in parameters:
+            if param.get("required", False):
+                raise ValueError(f"{path} requires parameter {name!r}")
+            continue
+        value = parameters[name]
+        expected = _PARAMETER_TYPES[str(type_name)]
+        # bool is a subclass of int, so it must not pass as an int or float; an int passes as a float
+        is_valid = (
+            isinstance(value, bool)
+            if expected is bool
+            else not isinstance(value, bool)
+            and (
+                isinstance(value, expected)
+                or (expected is float and isinstance(value, int))
+            )
+        )
+        if not is_valid:
+            raise TypeError(
+                f"parameter {name!r} of {path} must be {type_name}, got {type(value).__name__} ({value!r})"
+            )
+        selected[name] = value
+    return selected
+
+
+def _encode_parameter(value: object) -> str:
+    """Encode a parameter value as the text of its "--key=value" CLI arg.
+
+    `mo.cli_args()` converts numeric and "true"/"false" text, e.g. "007" arrives as 7, so a str
+    value it would convert (or one already wrapped in double quotes) is sent JSON-quoted;
+    load_params() unquotes it. Other values are sent as is, so `mo.cli_args()` alone still reads them.
+    """
+    if not isinstance(value, str):
+        return str(value)
+    is_converted_by_marimo = value in (
+        "true",
+        "True",
+        "false",
+        "False",
+    ) or value.startswith('"')
+    for convert in (int, float):
+        try:
+            convert(value)
+            is_converted_by_marimo = True
+        except ValueError:
+            pass
+    return json.dumps(value) if is_converted_by_marimo else value
+
+
+def _decode_parameter(value: object) -> object:
+    """Undo _encode_parameter() on a value read by `mo.cli_args()`."""
+    if (
+        isinstance(value, str)
+        and len(value) >= 2
+        and value.startswith('"')
+        and value.endswith('"')
+    ):
+        try:
+            return json.loads(value)
+        except json.JSONDecodeError:
+            return value
+    return value
+
+
+def load_params(path: str | Path) -> dict[str, object]:
+    """Read the parameters passed to a notebook by pf.analyze(), from inside that notebook.
+
+    Use it in place of `mo.cli_args()`, which turns e.g. a str "007" into the int 7:
+
+        params = pf.hub.load_params(__file__)
+
+    Args:
+        path: The notebook's own file path, i.e. `__file__`.
+
+    Returns:
+        The parameters. If the notebook declares `[tool.pfund.parameters]` in its PEP 723 header,
+        only the declared ones, with their declared types and with defaults filled in for
+        missing ones; otherwise every CLI arg as `mo.cli_args()` read it.
+
+    Raises:
+        ValueError: If a required parameter is missing.
+        TypeError: If a value does not match its declared type.
+    """
+    import marimo as mo
+
+    values = {name: _decode_parameter(value) for name, value in mo.cli_args().items()}
+    spec = get_template_parameters(path)
+    if spec is None:
+        return values
+    for name, param in spec.items():
+        if name not in values:
+            continue
+        value, type_name = values[name], param.get("type", "str")
+        # e.g. "--name=007" typed by hand (not via pf.analyze) arrives as 7; the leading zeros are lost
+        if type_name == "str" and isinstance(value, int | float):
+            values[name] = str(value)
+        elif (
+            type_name == "float"
+            and isinstance(value, int)
+            and not isinstance(value, bool)
+        ):
+            values[name] = float(value)
+    params = _select_parameters(path, spec, values)
+    for name, param in spec.items():
+        if name not in params and "default" in param:
+            params[name] = param["default"]
+    return params

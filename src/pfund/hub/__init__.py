@@ -1,99 +1,156 @@
 from __future__ import annotations
 
-import importlib.util
-from concurrent.futures import ThreadPoolExecutor
+# import importlib.util  # used by download_templates()
+# from concurrent.futures import ThreadPoolExecutor  # used by download_templates()
 from importlib.resources import files
 from pathlib import Path
 
+from pfund.hub.parameter import get_template_parameters, load_params
+
+__all__ = ["copy_template", "create_template", "get_template_parameters", "load_params"]
 
 # Root package holding the bundled, official notebooks: pfund.hub.notebooks.<group>.<name>.py
 _NOTEBOOKS_ROOT = "pfund.hub.notebooks"
 
+# Stub of a new analytics notebook template, see create_template()
+_TEMPLATE_STUB = """# /// script
+# dependencies = [
+#     "marimo",
+#     "pfund",
+# ]
+#
+# # Parameters this notebook accepts from pf.analyze(), read with pf.hub.load_params(__file__).
+# # Uncomment to declare them; without this table the notebook accepts any parameters.
+# # Types: str, int, float, bool.
+# # [tool.pfund.parameters]
+# # component_name = { type = "str", required = true }
+# # risk_free_rate = { type = "float", default = 0.0 }
+# ///
+import marimo
 
-def _download(name: str, *, local_dir: Path, force: bool) -> str:
-    """Copy a single official notebook into a local, user-owned dir.
+app = marimo.App()
+
+
+@app.cell
+def _():
+    import marimo as mo
+
+    import pfund as pf
+    return mo, pf
+
+
+@app.cell(hide_code=True)
+def _(pf):
+    # parameters passed by pf.analyze(), declared in [tool.pfund.parameters] in the header above
+    params = pf.hub.load_params(__file__)
+    return (params,)
+
+
+if __name__ == "__main__":
+    app.run()
+"""
+
+
+def create_template(path: str) -> str:
+    """Create a new analytics notebook template, to be opened with pf.analyze().
 
     Args:
-        name: The notebook as "<group>/<notebook>" (the ".py" suffix is optional),
-            e.g. "pfund_official/default_backtest". The group is required; a bare
-            "default_backtest" raises ValueError.
-        local_dir: Directory to copy the notebook into. It keeps its
-            "<group>/<notebook>.py" sub-path under here.
-        force: If False, skip the copy when the notebook already exists locally
-            (preserving local edits). If True, overwrite it with the official version.
+        path: Where to write the template, relative to the current working directory
+            or absolute, e.g. "my_template.py".
 
     Returns:
-        The local path of the notebook, e.g. "<local_dir>/pfund_official/default_backtest.py".
+        The path of the created template.
 
-    This is the seam: today the source is read from the bundled wheel; in pfund_hub
-    the body becomes a remote fetch without changing callers.
+    Raises:
+        FileExistsError: If a file already exists at `path`, it is never overwritten.
     """
-    filename = name if name.endswith(".py") else f"{name}.py"
-    if "/" not in filename.strip("/"):
-        raise ValueError(
-            f"notebook name must be '<group>/<notebook_name>', got {name!r} "
-            + "(e.g. 'pfund_official/default_backtest' or 'pfund_official/default_backtest.py')"
-        )
-
-    source = files(_NOTEBOOKS_ROOT) / filename
-    if not source.is_file():
-        raise FileNotFoundError(f"no notebook named {name!r}")
-
-    dest = local_dir / filename
-    if not dest.exists() or force:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(source.read_bytes())
+    dest = Path(path)
+    if dest.exists():
+        raise FileExistsError(f"{dest} already exists")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(_TEMPLATE_STUB)
     return str(dest)
 
 
-def download_notebooks(
-    names: list[str],
-    *,
-    local_dir: str = "./pfund_hub/notebooks",
-    force: bool = False,
-    num_workers: int = 8,
-) -> list[str]:
-    """Download official notebooks into a local, user-owned dir.
+def copy_template(name: str, output_path: str | None = None) -> str:
+    """Copy an official template to a user-owned path, as the starting point of your own template.
 
     Args:
-        names: Notebooks to download, each as "<group>/<notebook>" (the ".py"
-            suffix is optional), e.g. ["pfund_official/default_backtest"]. The
-            group is required; a bare "default_backtest" raises ValueError.
-        local_dir: Directory to copy the notebooks into. Each notebook keeps its
-            "<group>/<notebook>.py" sub-path under here, so groups never collide.
-        force: If False (default), an already-downloaded notebook is left
-            untouched so your local edits survive. If True, overwrite it with the
-            pristine official version, discarding local changes.
-        num_workers: Max notebooks fetched concurrently.
+        name: The official template as "<group>/<template>" (the ".py" suffix is optional),
+            e.g. "pfund_official/backtest_analysis".
+        output_path: Where to write the copy, relative to the current working directory or absolute.
+            Defaults to the template's file name in the current working directory,
+            e.g. "./backtest_analysis.py".
 
     Returns:
-        The local path of each downloaded notebook, in the order of `names`.
-
-    Running the notebooks is the user's job, e.g.:
-
-        marimo edit ./pfund_hub/notebooks/pfund_official/default_backtest.py
+        The path of the copy.
 
     Raises:
-        ImportError: If marimo is not installed (needed to run the notebooks).
+        FileNotFoundError: If there is no official template named `name`.
+        FileExistsError: If a file already exists at the destination, it is never overwritten.
     """
-    if importlib.util.find_spec("marimo") is None:
-        raise ImportError(
-            "marimo is required to run the notebooks but is not installed. "
-            + "Install it with: pip install marimo"
-        )
+    filename = name if name.endswith(".py") else f"{name}.py"
+    source = files(_NOTEBOOKS_ROOT) / filename
+    if not source.is_file():
+        raise FileNotFoundError(f"no official template named {name!r}")
+    dest = Path(output_path) if output_path is not None else Path(Path(filename).name)
+    if dest.exists():
+        raise FileExistsError(f"{dest} already exists")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(source.read_bytes())
+    return str(dest)
 
-    dest = Path(local_dir)
 
-    def _fetch(name: str) -> str:
-        return _download(name, local_dir=dest, force=force)
-
-    with ThreadPoolExecutor(max_workers=num_workers) as executor:
-        paths = list(executor.map(_fetch, names))
-
-    print(
-        f"Downloaded {len(paths)} notebook(s) to {dest}/. Run one with:\n"
-        + f"    marimo edit {paths[0]}"
-        if paths
-        else f"No notebooks downloaded to {dest}/."
-    )
-    return paths
+# TODO: move to pfund_hub (separate package), downloading templates from the community server.
+# _download() was removed; the copy logic of a bundled template is in copy_template().
+# def download_templates(
+#     names: list[str],
+#     *,
+#     local_dir: str = "./pfund_hub/notebooks",
+#     force: bool = False,
+#     num_workers: int = 8,
+# ) -> list[str]:
+#     """Download official notebooks into a local, user-owned dir.
+#
+#     Args:
+#         names: Notebooks to download, each as "<group>/<notebook>" (the ".py"
+#             suffix is optional), e.g. ["pfund_official/default_backtest"]. The
+#             group is required; a bare "default_backtest" raises ValueError.
+#         local_dir: Directory to copy the notebooks into. Each notebook keeps its
+#             "<group>/<notebook>.py" sub-path under here, so groups never collide.
+#         force: If False (default), an already-downloaded notebook is left
+#             untouched so your local edits survive. If True, overwrite it with the
+#             pristine official version, discarding local changes.
+#         num_workers: Max notebooks fetched concurrently.
+#
+#     Returns:
+#         The local path of each downloaded notebook, in the order of `names`.
+#
+#     Running the notebooks is the user's job, e.g.:
+#
+#         marimo edit ./pfund_hub/notebooks/pfund_official/default_backtest.py
+#
+#     Raises:
+#         ImportError: If marimo is not installed (needed to run the notebooks).
+#     """
+#     if importlib.util.find_spec("marimo") is None:
+#         raise ImportError(
+#             "marimo is required to run the notebooks but is not installed. "
+#             + "Install it with: pip install marimo"
+#         )
+#
+#     dest = Path(local_dir)
+#
+#     def _fetch(name: str) -> str:
+#         return _download(name, local_dir=dest, force=force)
+#
+#     with ThreadPoolExecutor(max_workers=num_workers) as executor:
+#         paths = list(executor.map(_fetch, names))
+#
+#     print(
+#         f"Downloaded {len(paths)} notebook(s) to {dest}/. Run one with:\n"
+#         + f"    marimo edit {paths[0]}"
+#         if paths
+#         else f"No notebooks downloaded to {dest}/."
+#     )
+#     return paths

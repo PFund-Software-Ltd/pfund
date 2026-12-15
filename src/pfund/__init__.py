@@ -3,8 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    # need these imports to support IDE hints:
+    from collections.abc import Mapping
 
+    # need these imports to support IDE hints:
     from pfund_blocks.entities.venues.venue_base import VenueConfig
     from pfund_bybit import Bybit as Bybit
 
@@ -119,6 +120,103 @@ def __getattr__(name: str):
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 
+def analyze(
+    templates: list[str],
+    parameters: dict[str, str | int | float | bool] | None = None,
+    watch: bool = False,
+    edit: bool = False,
+) -> None:
+    """Open analytics notebooks (marimo apps), passing `parameters` as the notebooks' CLI args.
+
+    Each notebook reads them with `mo.cli_args()`. Every template is launched as its own
+    `marimo run --sandbox` (or `marimo edit --sandbox`) server, i.e. in an isolated env built by uv from the notebook's
+    PEP 723 header, so each notebook brings its own dependencies; this call does not wait for them.
+
+    Args:
+        templates: Notebooks to open, each either a path to the user's own notebook file
+            (relative to the current working directory or absolute, checked first)
+            or a bundled one as "<group>/<notebook>", e.g. "pfund_official/backtest_analysis".
+            The ".py" suffix is optional for both.
+        parameters: Passed to the notebooks as "--key=value" CLI args. A template that declares
+            its parameters in its PEP 723 header (`[tool.pfund.parameters]`, see
+            pf.hub.get_template_parameters()) gets only the ones it declares, checked for
+            required keys and types; a template that declares none gets all of them.
+            A key that no template declares raises. Read them in the notebook with
+            pf.hub.load_params(__file__), which keeps str values such as "007" as str
+            (`mo.cli_args()` alone would turn it into 7).
+        watch: If True, reload the app whenever the notebook file is saved,
+            e.g. while developing your own template in another editor.
+        edit: If True, open the notebook in marimo's editor instead of as a read-only app.
+            Edits are saved back to the notebook file, so for a bundled template this
+            modifies the installed pfund package; use pf.hub.copy_template() to edit a copy instead.
+
+    Raises:
+        FileNotFoundError: If a template is neither a notebook file nor a bundled template.
+        ValueError: If a parameter is declared by no template, or a required one is missing.
+        TypeError: If a parameter's value does not match its declared type.
+    """
+    import importlib.util
+    import subprocess
+    import sys
+    from importlib.resources import files
+    from pathlib import Path
+
+    if importlib.util.find_spec("marimo") is None:
+        raise ImportError(
+            "marimo is required to run the analytics notebooks but is not installed. "
+            + "Install it with: pip install marimo"
+        )
+
+    from pfund.hub.parameter import (
+        _encode_parameter,
+        _select_parameters,
+        get_template_parameters,
+    )
+
+    parameters = parameters or {}
+    paths: list[Path] = []
+    for template in templates:
+        filename = template if template.endswith(".py") else f"{template}.py"
+        if Path(filename).is_file():
+            paths.append(Path(filename))
+        else:
+            bundled = files("pfund.hub.notebooks") / filename
+            if not bundled.is_file():
+                raise FileNotFoundError(
+                    f"no notebook file or bundled template named {template!r}"
+                )
+            paths.append(Path(str(bundled)))
+
+    # check every template before launching any, so a bad parameter opens nothing
+    specs = [get_template_parameters(path) for path in paths]
+    if all(spec is not None for spec in specs):
+        declared = {name for spec in specs if spec is not None for name in spec}
+        if unknown := parameters.keys() - declared:
+            raise ValueError(
+                f"parameters {sorted(unknown)} are not declared by any of the templates {templates}"
+            )
+    selected: list[Mapping[str, object]] = [
+        parameters if spec is None else _select_parameters(path, spec, parameters)
+        for path, spec in zip(paths, specs, strict=True)
+    ]
+
+    for path, params in zip(paths, selected, strict=True):
+        notebook_args = [f"--{k}={_encode_parameter(v)}" for k, v in params.items()]
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "marimo",
+                "edit" if edit else "run",
+                "--sandbox=uv",
+                *(["--watch"] if watch else []),
+                str(path),
+                "--",
+                *notebook_args,
+            ]
+        )
+
+
 def _import_official_venue(module: str, venue: str):
     """Imports an official trading venue class (e.g. pf.Bybit) from its plugin, e.g. module="pfund_bybit".
 
@@ -138,6 +236,7 @@ __all__ = (  # noqa: RUF022
     "configure",
     "get_config",
     "configure_logging",
+    "analyze",
     "DataConfig",
     "VenueConfig",
     "SimulatedAccount",
