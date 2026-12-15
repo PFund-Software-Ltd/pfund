@@ -39,9 +39,6 @@ from sklearn.pipeline import make_pipeline
 
 import pfund as pf
 from pfund.backtest._mixins.backtest_mixin import BacktestMixin
-from pfund.backtest._mixins.portfolio_backtest_mixin import (
-    OUTPUT_COLS as PORTFOLIO_OUTPUT_COLS,
-)
 from pfund.backtest._mixins.product_backtest_mixin import (
     OUTPUT_COLS as PRODUCT_OUTPUT_COLS,
 )
@@ -140,33 +137,6 @@ class ProductBacktestStrategy(pf.Strategy):
                 .open_position()
                 .close_position()
             )
-        return pf.BacktestDataFrame(X).backtest()
-
-
-class PortfolioBacktestStrategy(pf.Strategy):
-    """Runs portfolio-mode vectorized backtesting using both a model signal and a feature signal."""
-
-    def __init__(self, model_col: str, feature_col: str):
-        super().__init__()
-        self.model_col = model_col
-        self.feature_col = feature_col
-
-    def trade(self, X: Any) -> list[Any]:
-        return []
-
-    def backtest(self, X: pl.DataFrame) -> pl.DataFrame:
-        for (product,) in X.select("product").unique().rows():
-            sub = X.filter(pl.col("product") == product)
-            raw_weight = sub.select(
-                pl.when(
-                    pl.col(self.model_col).is_not_null()
-                    & pl.col(self.feature_col).is_not_null()
-                )
-                .then(0.5)
-                .otherwise(0.0)
-                .alias("w")
-            ).to_series()
-            pf.BacktestDataFrame(sub).create_weight(raw_weight)
         return pf.BacktestDataFrame(X).backtest()
 
 
@@ -329,14 +299,6 @@ def _expected_asof_signal(
 def _assert_valid_product_backtest_df(df: pl.DataFrame) -> None:
     assert not df.is_empty()
     assert set(PRODUCT_OUTPUT_COLS).issubset(df.columns)
-    assert "remark" in df.columns
-    assert BacktestStrategyMixin.CHUNK_COL in df.columns
-    assert not any(c.startswith("_") for c in df.columns)
-
-
-def _assert_valid_portfolio_backtest_df(df: pl.DataFrame) -> None:
-    assert not df.is_empty()
-    assert set(PORTFOLIO_OUTPUT_COLS).issubset(df.columns)
     assert "remark" in df.columns
     assert BacktestStrategyMixin.CHUNK_COL in df.columns
     assert not any(c.startswith("_") for c in df.columns)
@@ -592,13 +554,11 @@ def test_df_form_combinations(
 
 
 @pytest.mark.parametrize("model_df_form", ["wide", "long"])
-@pytest.mark.parametrize("backtest_kind", ["product", "portfolio"])
 def test_multi_product_strategy_backtest(
     model_df_form: Literal["wide", "long"],
-    backtest_kind: Literal["product", "portfolio"],
     fake_data_config: pf.DataConfig,
 ):
-    """Multi-product (BTC + ETH) strategy backtesting in both product and portfolio modes."""
+    """Multi-product (BTC + ETH) strategy backtesting."""
     products = ("BTC_USDT_PERP", "ETH_USDT_PERP")
     _train_model_with_feature(
         fake_data_config,
@@ -607,14 +567,9 @@ def test_multi_product_strategy_backtest(
         model_feature_df_form=model_df_form,
     )
 
-    strat_cls = (
-        ProductBacktestStrategy
-        if backtest_kind == "product"
-        else PortfolioBacktestStrategy
-    )
     engine = pf.BacktestEngine(mode="vectorized", data_range=SHORT_RANGE)
     strategy = engine.add_strategy(
-        strat_cls(model_col="alpha_model", feature_col="strat_feat"),
+        ProductBacktestStrategy(model_col="alpha_model", feature_col="strat_feat"),
         "5m",
     )
     strategy.add_account(pf.SimulatedAccount("bybit", balances={"USDT": 10_000}))
@@ -650,11 +605,11 @@ def test_multi_product_strategy_backtest(
     assert seen_products == {"BYBIT_BTC_USDT_PERPETUAL", "BYBIT_ETH_USDT_PERPETUAL"}
 
     result = strategy.backtest(strategy.X)
-    if backtest_kind == "product":
-        _assert_valid_product_backtest_df(result)
-    else:
-        _assert_valid_portfolio_backtest_df(result)
-    assert set(result["product"].unique().to_list()) == {"BYBIT_BTC_USDT_PERPETUAL", "BYBIT_ETH_USDT_PERPETUAL"}
+    _assert_valid_product_backtest_df(result)
+    assert set(result["product"].unique().to_list()) == {
+        "BYBIT_BTC_USDT_PERPETUAL",
+        "BYBIT_ETH_USDT_PERPETUAL",
+    }
 
 
 def test_asymmetric_products_long_vs_wide_broadcasting(fake_data_config: pf.DataConfig):
@@ -842,12 +797,20 @@ def test_multi_product_model_signals_align_to_strategy_rows(
     else:
         assert X["btc_pred"].null_count() == 0
         assert X["eth_pred"].null_count() == 0
-        btc_rows = X.filter(pl.col("product") == "BYBIT_BTC_USDT_PERPETUAL").sort("date")
-        eth_rows = X.filter(pl.col("product") == "BYBIT_ETH_USDT_PERPETUAL").sort("date")
+        btc_rows = X.filter(pl.col("product") == "BYBIT_BTC_USDT_PERPETUAL").sort(
+            "date"
+        )
+        eth_rows = X.filter(pl.col("product") == "BYBIT_ETH_USDT_PERPETUAL").sort(
+            "date"
+        )
         assert btc_rows["date"].to_list() == eth_rows["date"].to_list()
 
-        expected_btc = (btc_rows["close"] + _PRODUCT_TAGS["BYBIT_BTC_USDT_PERPETUAL"]).to_numpy()
-        expected_eth = (eth_rows["close"] + _PRODUCT_TAGS["BYBIT_ETH_USDT_PERPETUAL"]).to_numpy()
+        expected_btc = (
+            btc_rows["close"] + _PRODUCT_TAGS["BYBIT_BTC_USDT_PERPETUAL"]
+        ).to_numpy()
+        expected_eth = (
+            eth_rows["close"] + _PRODUCT_TAGS["BYBIT_ETH_USDT_PERPETUAL"]
+        ).to_numpy()
 
         # Both BTC and ETH rows on each date receive the same broadcast values
         np.testing.assert_array_equal(btc_rows["btc_pred"].to_numpy(), expected_btc)
@@ -1466,12 +1429,16 @@ def test_talib_indicator_rejects_wide_and_computes_multi_product_long_per_produc
     eth_only_df = _run_indicator(("ETH_USDT_PERP",))
 
     assert_allclose(
-        both_df.filter(pl.col("product") == "BYBIT_BTC_USDT_PERPETUAL")["SMA"].to_numpy(),
+        both_df.filter(pl.col("product") == "BYBIT_BTC_USDT_PERPETUAL")[
+            "SMA"
+        ].to_numpy(),
         btc_only_df["SMA"].to_numpy(),
         equal_nan=True,
     )
     assert_allclose(
-        both_df.filter(pl.col("product") == "BYBIT_ETH_USDT_PERPETUAL")["SMA"].to_numpy(),
+        both_df.filter(pl.col("product") == "BYBIT_ETH_USDT_PERPETUAL")[
+            "SMA"
+        ].to_numpy(),
         eth_only_df["SMA"].to_numpy(),
         equal_nan=True,
     )
@@ -1484,7 +1451,9 @@ def test_custom_product_name_flows_into_dataframes(fake_data_config: pf.DataConf
         ProductBacktestStrategy(model_col="close", feature_col="close"), "1h"
     )
     strat.add_account(pf.SimulatedAccount("bybit", balances={"USDT": 10_000}))
-    strat.add_data("bybit", "BTC_USDT_PERP", product_name="MY_BTC", config=fake_data_config)
+    strat.add_data(
+        "bybit", "BTC_USDT_PERP", product_name="MY_BTC", config=fake_data_config
+    )
     eng.run()
 
     assert strat.X["product"].unique().to_list() == ["MY_BTC"]
@@ -1492,23 +1461,16 @@ def test_custom_product_name_flows_into_dataframes(fake_data_config: pf.DataConf
     assert res["product"].unique().to_list() == ["MY_BTC"]
 
 
-@pytest.mark.parametrize("backtest_kind", ["product", "portfolio"])
 def test_strategy_update_df_and_save_df_round_trip(
-    backtest_kind: Literal["product", "portfolio"],
     fake_data_config: pf.DataConfig,
 ):
-    """strategy.update_df(res) + save_df() + load_df() works in both product and portfolio modes and keeps X clean."""
+    """strategy.update_df(res) + save_df() + load_df() works, the saved df is res as is."""
     products = ("BTC_USDT_PERP", "ETH_USDT_PERP")
-    strat_cls = (
-        ProductBacktestStrategy
-        if backtest_kind == "product"
-        else PortfolioBacktestStrategy
-    )
     eng = pf.BacktestEngine(mode="vectorized", data_range=SHORT_RANGE)
     strat = eng.add_strategy(
-        strat_cls(model_col="close", feature_col="close"),
+        ProductBacktestStrategy(model_col="close", feature_col="close"),
         "1h",
-        name=f"saved_{backtest_kind}_strat",
+        name="saved_strat",
     )
     strat.add_account(pf.SimulatedAccount("bybit", balances={"USDT": 10_000}))
     _add_products(strat, products, fake_data_config)
@@ -1519,12 +1481,11 @@ def test_strategy_update_df_and_save_df_round_trip(
     strat.update_df(res)
     strat.save_df()
 
-    # strategy.X remains pure input features and can be backtested again
-    assert_frame_equal(strat.X, orig_x)
-    expected_sig_col = "signal" if backtest_kind == "product" else "weight"
-    assert strat.get_signal_cols() == [expected_sig_col]
-    assert expected_sig_col in strat.signals_df.columns
-    assert_frame_equal(strat.load_df().collect(), res.sort("chunk_num", "date", "product"))
+    assert strat.get_signal_cols() == ["signal"]
+    assert "signal" in strat.signals_df.columns
+    assert_frame_equal(
+        strat.load_df().collect(), res.sort("chunk_num", "date", "product")
+    )
 
 
 def test_multi_product_multi_resolution_with_multi_output_talib_macd(
@@ -1647,9 +1608,7 @@ def test_diamond_dag_shared_model_across_resolutions_under_splits(
     eng_parent = pf.BacktestEngine(mode="vectorized", data_range=D1, dataset_splits=721)
     pm = eng_parent.add_model(make_reg(), "5m", name="parent_m", df_form="wide")
     _add_products(pm, ("BTC_USDT_PERP",), fake_data_config)
-    lc = pm.add_model(
-        make_reg(), "15m", name="leaf_m", df_form="wide", load=leaf_path
-    )
+    lc = pm.add_model(make_reg(), "15m", name="leaf_m", df_form="wide", load=leaf_path)
     _add_products(lc, ("BTC_USDT_PERP",), fake_data_config)
     eng_parent.run()
     with eng_parent.use_split("train"):

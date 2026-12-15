@@ -129,7 +129,7 @@ class BacktestStrategyMixin(BacktestMixin):
             (os.cpu_count() or 1) if num_cpus is None else max(1, int(num_cpus))
         )
 
-    def backtest(self, X: pl.DataFrame, /) -> pl.DataFrame:
+    def backtest(self, X: pl.DataFrame) -> pl.DataFrame:
         """Runs a vectorized backtest of the strategy on ``X``.
 
         Overrides the user's backtest(df): _adopt() puts this mixin before the user's
@@ -271,7 +271,38 @@ class BacktestStrategyMixin(BacktestMixin):
                 f"{self.name}: backtesting only accepts SimulatedAccount, got {type(account).__name__}. "
                 + "Create one with pf.SimulatedAccount(venue=..., balances=...)"
             )
-        return cast("SimulatedAccount", cast("BaseStrategy", super()).add_account(account))
+        return cast(
+            "SimulatedAccount", cast("BaseStrategy", super()).add_account(account)
+        )
+
+    @override
+    def update_df(self, data: pl.DataFrame) -> None:  # ty: ignore[incompatible-method-override]
+        """Sets the trading df to the backtest df returned by backtest(), as is.
+
+        backtested_df = strategy.backtest(strategy.X)
+        strategy.update_df(backtested_df)
+        strategy.save_df()
+
+        The backtest df is already the expanded form of the strategy trading df, see the TODO above TradingStore.
+        X then also holds the other columns backtest() added, nothing reads it after update_df() in vectorized backtesting.
+        """
+        if not isinstance(data, pl.DataFrame):
+            raise TypeError(
+                f"{self.name}.update_df() expects the df returned by {self.name}.backtest(), "
+                + f"got {type(data).__name__}"
+            )
+        cols = set(data.columns)
+        is_backtested_df = cols.issuperset(
+            product_backtest_mixin.OUTPUT_COLS
+        ) or cols.issuperset(portfolio_backtest_mixin.OUTPUT_COLS)
+        if not is_backtested_df:
+            raise ValueError(
+                f"{self.name}.update_df() expects the df returned by {self.name}.backtest(), "
+                + "it is missing the backtest output columns, "
+                + f"expected {list(product_backtest_mixin.OUTPUT_COLS)} "
+                + f"or {list(portfolio_backtest_mixin.OUTPUT_COLS)}"
+            )
+        self.store.set_df(data)
 
     def _backtest_chunk(self, df: pl.DataFrame, chunk_num: int = 0) -> pl.DataFrame:
         """Runs the user's backtest(df) on one chunk, in between the pre/postprocessing.

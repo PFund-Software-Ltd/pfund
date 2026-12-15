@@ -19,6 +19,74 @@ from pfund.components.bar_dataframe import KEY_COLS
 from pfund.enums import ArtifactType
 from pfund.signals import Signals
 
+"""
+TODO: the strategy trading df (decided, not implemented)
+
+Unexpanded: the shape this store keeps in memory
+    one row per (date, product, resolution) bar, like now: features (data + child signals) + an 'orders' column.
+    The strategy df is always long (strategies are hydrated with df_form="long").
+    'orders' is a list[str] of the order_keys (client order ids, not the venue's order_id, which is empty until acked)
+    of the orders trade() placed on that bar. There is no signal column and no trades column.
+    The dates stay unique, so lookbacks (tail_bars), get_signals() and the as-of joins keep working,
+    which is what the in-memory df is for: the strategy's input context to decide its next orders.
+
+        date  | product | resolution | close | mom (5m) | trend (1h) | orders
+        10:59 | BTC     | 1m         | 100.3 | 0.2      | 1          | [o1]
+        10:59 | ETH     | 1m         | 20.10 | -0.4     | 1          | [o2]
+        11:00 | BTC     | 1m         | 100.6 | 0.5      | 1          | [o4]
+        11:00 | ETH     | 1m         | 20.05 | -0.6     | -1         | [o3]
+        11:01 | BTC     | 1m         | 101.2 | 0.5      | 1          | []
+        11:01 | ETH     | 1m         | 20.20 | -0.6     | -1         | []
+
+Expanded: the shape written to DuckLake (save_df), read outside the running program
+    one event per row, so a bar's date repeats when it has more than one event:
+        - order row, on the bar the order is placed: order_key, signal, order_price, order_size, stop_price
+        - trade row, on the bar of the trade's executed_at: order_key (of the order it fills), trade_price, trade_size
+        - a bar with no event keeps one row, with null event columns
+    within a bar, trades come first (they fill during the bar), then the orders placed at its close.
+    The bar's features repeat on each of its rows.
+    signal is per order, in the vectorized kernel's codes: ±0.1 if order.reduce_only (close-only) else ±1.0,
+    the sign from order.side. Trade rows have no signal, they link to their order by order_key.
+
+        date  | product | close | order_key | signal | order_price | order_size | stop_price | trade_price | trade_size
+        10:59 | BTC     | 100.3 | o1        | +1     | 100.0       | +1         |            |             |
+        10:59 | ETH     | 20.10 | o2        | -0.1   | null        | -5         |            |             |
+        11:00 | BTC     | 100.6 | o1        |        |             |            |            | 100.0       | +0.4
+        11:00 | BTC     | 100.6 | o4        | -0.1   | 101.0       | -0.4       |            |             |
+        11:00 | ETH     | 20.05 | o2        |        |             |            |            | 20.05       | -5
+        11:00 | ETH     | 20.05 | o3        | -1     | 20.4        | -3         |            |             |
+        11:01 | BTC     | 101.2 | o1        |        |             |            |            | 100.0       | +0.6
+        11:01 | BTC     | 101.2 | o4        |        |             |            |            | 101.0       | -0.4
+        11:01 | ETH     | 20.20 |           |        |             |            |            |             |
+
+expand_orders(): a utility function (not written yet), unexpanded -> expanded, derived from scratch each time
+    it resolves the order_keys to the orders, and reads each order's fills from order.trades.
+    A fill of an order placed on an earlier row lands on a later bar, whose 'orders' doesn't hold that key,
+    so it needs the trades executed in the expanded bar range, not only the orders of the expanded rows
+    (e.g. saving incrementally, or after max_rows trimmed the placement row).
+
+Why order_keys only, not the order objects
+    a pl.Object column can't be pickled (breaks Ray, e.g. get_df() through an ActorProxy),
+    silently turns into pointers in to_arrow(), can't be read by DuckDB, and df.equals(df) is False.
+    The keys link back to the real orders through the order records:
+        - the order manager (in memory, not built yet): event-driven backtesting and live trading
+        - pfund.db (persistent): live trading writes its orders there, so they survive an engine restart.
+          Backtesting writes no pfund.db, so there the order manager keeps closed orders until save_df().
+    Look up the order manager first, then fall back to pfund.db.
+    The order manager appends fills to order.trades, so the df never needs an update when a fill arrives.
+
+Vectorized backtesting: the backtest df is always the expanded form already
+    backtested_df = strategy.backtest(strategy.X)
+    strategy.update_df(backtested_df)
+    strategy.save_df()
+    It is the special case of the expanded form: at most one order and one trade per row (the kernel places
+    one order per bar at its close and fills it on the next bar), so it stays one row per bar,
+    and it has no order_key. Its signal is the kernel's per bar signal (±1, 0, ±0.1, nan).
+    It is stored and saved as is, never through expand_orders(). Nobody uses the in-memory trading df
+    in vectorized backtesting, so it not being the unexpanded shape is fine:
+    both modes write the same expanded columns to DuckLake.
+"""
+
 
 class TradingStore:
     def __init__(self, component: Component):
