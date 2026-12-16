@@ -3,23 +3,24 @@
 # dependencies = [
 #     "marimo==0.26.1",
 #     "pfund",
+#     "pfeed",
 #     "pfund-kit",
 #     "pfund-plot",
+#     "pfund-blocks",
 #     "jquantstats==0.13.2",
-#     "duckdb",
+#     "polars==2.2.0",
+#     "duckdb==2.0.1",
 #     # TEMP for comparison only
-#     "quantstats==0.0.86",
 #     "backtesting==0.6.6",
 #     "vectorbt==1.2.2",
-#     "pfeed==0.0.25",
-#     "pfund-blocks==0.0.7",
-#     "polars==2.2.0",
 # ]
 #
 # [tool.uv.sources]
 # pfund = { path = "/Users/stephenyau/pfund.ai/pfund", editable = true }
+# pfeed = { path = "/Users/stephenyau/pfund.ai/pfeed", editable = true }
 # pfund-kit = { path = "/Users/stephenyau/pfund.ai/pfund-kit", editable = true }
 # pfund-plot = { path = "/Users/stephenyau/pfund.ai/pfund-plot", editable = true }
+# pfund-blocks = { path = "/Users/stephenyau/pfund.ai/pfund-blocks", editable = true }
 #
 # # all required, build them from the strategy with pf.hub.get_backtest_params(strategy)
 # [tool.pfund.parameters]
@@ -143,8 +144,15 @@ def load_pnl_terms(params) -> dict[str, PnlTerms]:
 
 
 @app.function(hide_code=True)
-def compute_product_pnl(df: pl.DataFrame, terms: dict[str, PnlTerms]) -> pl.DataFrame:
-    """Return each product's per-bar PnL in its settlement currency."""
+def compute_product_pnl(
+    df: pl.DataFrame, terms: dict[str, PnlTerms], *,
+    slippage_bps: float = 0, trading_fee_bps: float = 0,
+) -> pl.DataFrame:
+    """Return per-bar settlement PnL after additional slippage and fees on each fill."""
+    if not 0 <= slippage_bps < 10_000 or not 0 <= trading_fee_bps < 10_000:
+        raise ValueError("Slippage and trading fee must each be between 0 and 10,000 bps (exclusive upper bound).")
+    slippage = slippage_bps / 10_000
+    fee_rate = trading_fee_bps / 10_000
     product_pnls = []
     for product, resolution in (
         df.select("product", "resolution").unique().sort("product").rows()
@@ -188,6 +196,9 @@ def compute_product_pnl(df: pl.DataFrame, terms: dict[str, PnlTerms]) -> pl.Data
                 "The position before the first bar is assumed to be zero."
             )
 
+        # Keep the recorded fills and quantities, paying more on buys and receiving less on sells.
+        price = price + size.sign() * price.abs() * slippage
+
         # Inverse futures earn multiplier * (1/entry - 1/exit) per long contract.
         # Inverse options already quote their premiums in the settlement currency.
         if contract.inverse_future:
@@ -198,7 +209,9 @@ def compute_product_pnl(df: pl.DataFrame, terms: dict[str, PnlTerms]) -> pl.Data
 
         holding_pnl = previous_position * close.diff().fill_null(0)
         fill_pnl = pl.when(size != 0).then(size * (close - price)).otherwise(0)
-        pnl = contract.multiplier * (holding_pnl + fill_pnl)
+        # After the inverse transform, abs(price) is settlement units per unit of face value.
+        fee = pl.when(size != 0).then((size * price).abs() * fee_rate).otherwise(0)
+        pnl = contract.multiplier * (holding_pnl + fill_pnl - fee)
         product_pnls.append(
             sub_df.select(
                 "date", "product", "resolution",
@@ -269,11 +282,32 @@ def _():
         value="USD", allow_select_none=False, label="Reporting currency",
     )
     show_chunk = _chunks != [0]
-    return all_chunks, chunk_num, default_aum, reporting_currency, show_chunk
+    slippage_bps = mo.ui.number(
+        start=0, stop=1000, step=0.01, value=0, debounce=True, full_width=True,
+    )
+    trading_fee_bps = mo.ui.number(
+        start=0, stop=1000, step=0.01, value=0, debounce=True, full_width=True,
+    )
+    return (
+        all_chunks,
+        chunk_num,
+        default_aum,
+        reporting_currency,
+        show_chunk,
+        slippage_bps,
+        trading_fee_bps,
+    )
 
 
 @app.cell(hide_code=True)
-def _(chunk_num, default_aum, reporting_currency, show_chunk):
+def _(
+    chunk_num,
+    default_aum,
+    reporting_currency,
+    show_chunk,
+    slippage_bps,
+    trading_fee_bps,
+):
     aum = mo.ui.number(
         start=0, step=0.00000001, value=default_aum[reporting_currency.value],
         debounce=True, full_width=True,
@@ -281,27 +315,62 @@ def _(chunk_num, default_aum, reporting_currency, show_chunk):
     _controls = [reporting_currency, mo.md("Initial AUM"), aum.style(width="8rem")]
     if show_chunk:
         _controls.insert(0, chunk_num)
-    mo.hstack(_controls, justify="start", align="center", wrap=False)
+    mo.vstack([
+        mo.hstack(_controls, justify="start", align="center", wrap=False),
+        mo.hstack([
+            mo.md("Slippage (bps)"), slippage_bps.style(width="6rem"),
+            mo.md("Trading fee (bps)"), trading_fee_bps.style(width="6rem"),
+        ], justify="start", align="center", wrap=False),
+        mo.md(f"Initial AUM is in **{reporting_currency.value}**. Daily PnL is converted at day-end."),
+        mo.md(
+            "Slippage raises the buy price and lowers the sell price. "
+            "The trading fee applies to each fill’s adjusted value. **1 bp = 0.01%.**"
+        ),
+    ])
     return (aum,)
 
 
-@app.cell
-def _(all_chunks, chunk_num):
+@app.cell(hide_code=True)
+def _(all_chunks, aum, chunk_num, slippage_bps, trading_fee_bps):
+    mo.stop(aum.value is None or aum.value <= 0, mo.md("Enter a positive initial AUM."))
+    mo.stop(slippage_bps.value is None or trading_fee_bps.value is None, mo.md("Enter both costs, or use zero."))
+
     df = all_chunks.filter(pl.col("chunk_num") == chunk_num.value)
-    df_pnl_per_product = compute_product_pnl(df, load_pnl_terms(params))
+    df_pnl_per_product = compute_product_pnl(
+        df, load_pnl_terms(params),
+        slippage_bps=slippage_bps.value, trading_fee_bps=trading_fee_bps.value,
+    )
     return (df_pnl_per_product,)
 
 
-@app.cell(hide_code=True)
+@app.cell
 def _(aum, df_pnl_per_product, reporting_currency):
-    mo.stop(aum.value is None or aum.value <= 0, mo.md("Enter a positive initial AUM."))
     returns = compute_daily_returns(df_pnl_per_product, aum.value, reporting_currency.value)
     data = jq.Data.from_returns(returns)
-    mo.md(f"Initial AUM is in **{reporting_currency.value}**. Daily PnL is converted at day-end.")
-    return data, returns
+    return (data,)
+
+
+@app.cell
+def _(data):
+    data.stats.sharpe()
+
+
+@app.cell
+def _():
+    return
 
 
 @app.cell(column=1)
+def _():
+    return
+
+
+@app.cell(column=2)
+def _(data):
+    data.plots.snapshot()
+
+
+@app.cell
 def _():
     return
 
