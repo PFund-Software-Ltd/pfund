@@ -5,9 +5,16 @@ from __future__ import annotations
 from importlib.resources import files
 from pathlib import Path
 
+from pfund.hub.component_params import get_backtest_params
 from pfund.hub.parameter import get_template_parameters, load_params
 
-__all__ = ["copy_template", "create_template", "get_template_parameters", "load_params"]
+__all__ = [
+    "copy_template",
+    "create_template",
+    "get_backtest_params",
+    "get_template_parameters",
+    "load_params",
+]
 
 # Root package holding the bundled, official notebooks: pfund.hub.notebooks.<group>.<name>.py
 _NOTEBOOKS_ROOT = "pfund.hub.notebooks"

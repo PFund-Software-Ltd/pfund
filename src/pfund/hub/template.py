@@ -1,6 +1,11 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pfund.components.strategies.strategy_base import BaseStrategy
 
 import importlib.util
 import warnings
@@ -8,6 +13,7 @@ from importlib.resources import files
 from pathlib import Path
 
 from pfund.hub import _NOTEBOOKS_ROOT
+from pfund.hub.component_params import get_backtest_params
 from pfund.hub.parameter import (
     _read_script_metadata,
     _validate_parameters,
@@ -23,6 +29,11 @@ _THIRD_PARTY_WARNING = (
     + "Only use templates from authors you trust, and check every package {packages} before installing it."
 )
 
+# What builds each official template's parameters from a component, see Template(name, component)
+_OFFICIAL_PARAM_BUILDERS: dict[str, Callable[[BaseStrategy], dict[str, str]]] = {
+    f"{_OFFICIAL_GROUP}/backtest_analysis": get_backtest_params,
+}
+
 # Templates already warned about in this process, so each is warned about once
 _warned_paths: set[Path] = set()
 
@@ -34,14 +45,15 @@ class Template:
     when the Template is created, so a mistake fails here, before any notebook is opened.
 
     Examples:
-        pf.Template("pfund_official/backtest_analysis", params={"test_param": 1})
-        pf.Template("my_experiment/my_template.py")
+        pf.Template("pfund_official/backtest_analysis", strategy)  # inside engine.use_split()
+        pf.Template("pfund_official/backtest_analysis", pf.hub.get_backtest_params(strategy))
+        pf.Template("my_experiment/my_template.py", {"threshold": 0.5})
     """
 
     def __init__(
         self,
         name: str,
-        params: dict[str, str | int | float | bool] | None = None,
+        params: dict[str, str | int | float | bool] | BaseStrategy | None = None,
     ) -> None:
         """
         Args:
@@ -52,15 +64,24 @@ class Template:
                 If the template declares `[tool.pfund.parameters]` in its PEP 723 header,
                 they must match it (declared keys, required keys, types);
                 otherwise any parameters are accepted.
+                An official template also takes the component it analyzes, e.g. a strategy,
+                and builds its parameters from it, e.g. with pf.hub.get_backtest_params().
 
         Raises:
             FileNotFoundError: If `name` is neither a notebook file nor a bundled template.
+            TypeError: If a component is passed to a template that can't build its parameters from one.
             ValueError: If a parameter is not declared, or a required one is missing.
             TypeError: If a parameter's value does not match its declared type.
         """
         self.name = name
         self.path = self._resolve_path(name)
-        self.params = dict(params or {})
+        self.params = (
+            dict(params)
+            if isinstance(params, dict)
+            else self._build_params(params)
+            if params is not None
+            else {}
+        )
         # None if the template declares no parameters, i.e. it accepts any
         self.spec = get_template_parameters(self.path)
         if self.spec is not None:
@@ -77,6 +98,23 @@ class Template:
                 f"no notebook file or bundled template named {name!r}"
             )
         return Path(str(bundled))
+
+    def _build_params(self, component: BaseStrategy) -> dict[str, str]:
+        """Builds an official template's parameters from the component it analyzes, see _OFFICIAL_PARAM_BUILDERS."""
+        # NOTE: relative to the group's dir, files() of the root (a namespace package) isn't a plain path
+        official_dir = Path(str(files(_NOTEBOOKS_ROOT) / _OFFICIAL_GROUP)).resolve()
+        official_name = (
+            f"{_OFFICIAL_GROUP}/{self.path.resolve().relative_to(official_dir).with_suffix('').as_posix()}"
+            if self.is_official
+            else None
+        )
+        if official_name not in _OFFICIAL_PARAM_BUILDERS:
+            raise TypeError(
+                f"pf.Template({self.name!r}) can't build its parameters from a component, pass a params dict instead, "
+                + "e.g. pf.hub.get_backtest_params(strategy) if it declares the same parameters as "
+                + f"{list(_OFFICIAL_PARAM_BUILDERS)}"
+            )
+        return _OFFICIAL_PARAM_BUILDERS[official_name](component)
 
     @property
     def is_official(self) -> bool:
