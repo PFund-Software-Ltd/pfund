@@ -133,8 +133,15 @@ def analyze(
                     start_new_session=True,
                 )
             )
+        # wait in short timeouts, not one blocking wait(): with many native threads (e.g. after
+        # engine.run()), Ctrl+C can land on a worker thread and never wake a blocking wait()
         for server in servers:
-            server.wait()
+            while True:
+                try:
+                    server.wait(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
     finally:
         # on Ctrl+C or any error, never leave a server running
         for server in servers:
