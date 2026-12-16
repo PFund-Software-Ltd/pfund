@@ -64,21 +64,23 @@ _PARAMETER_TYPES: dict[str, type] = {
 }
 
 
-def _select_parameters(
+def _validate_parameters(
     path: str | Path,
     spec: dict[str, dict[str, object]],
     parameters: Mapping[str, object],
-) -> dict[str, object]:
-    """Check `parameters` against a template's declared `spec` and keep only the declared ones.
-
-    Keys the template does not declare are dropped, not rejected: they may belong to another
-    template opened in the same pf.analyze() call.
+) -> None:
+    """Check `parameters` against a template's declared `spec`.
 
     Raises:
-        ValueError: If a required parameter is missing, or the spec names an unknown type.
+        ValueError: If a parameter is not declared, a required one is missing,
+            or the spec names an unknown type.
         TypeError: If a value does not match its declared type.
     """
-    selected: dict[str, object] = {}
+    if undeclared := parameters.keys() - spec.keys():
+        raise ValueError(
+            f"{path} does not declare parameters {sorted(undeclared)}, "
+            + f"it declares {sorted(spec)}"
+        )
     for name, param in spec.items():
         type_name = param.get("type", "str")
         if type_name not in _PARAMETER_TYPES:
@@ -106,8 +108,6 @@ def _select_parameters(
             raise TypeError(
                 f"parameter {name!r} of {path} must be {type_name}, got {type(value).__name__} ({value!r})"
             )
-        selected[name] = value
-    return selected
 
 
 def _encode_parameter(value: object) -> str:
@@ -174,6 +174,8 @@ def load_params(path: str | Path) -> dict[str, object]:
     spec = get_template_parameters(path)
     if spec is None:
         return values
+    # CLI args the notebook does not declare are ignored, e.g. the "" key marimo reads from a bare "--"
+    values = {name: value for name, value in values.items() if name in spec}
     for name, param in spec.items():
         if name not in values:
             continue
@@ -187,7 +189,8 @@ def load_params(path: str | Path) -> dict[str, object]:
             and not isinstance(value, bool)
         ):
             values[name] = float(value)
-    params = _select_parameters(path, spec, values)
+    _validate_parameters(path, spec, values)
+    params = dict(values)
     for name, param in spec.items():
         if name not in params and "default" in param:
             params[name] = param["default"]
