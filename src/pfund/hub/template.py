@@ -1,10 +1,30 @@
 from __future__ import annotations
 
+from typing import Any
+
+import importlib.util
+import warnings
 from importlib.resources import files
 from pathlib import Path
 
 from pfund.hub import _NOTEBOOKS_ROOT
-from pfund.hub.parameter import _validate_parameters, get_template_parameters
+from pfund.hub.parameter import (
+    _read_script_metadata,
+    _validate_parameters,
+    get_template_parameters,
+)
+
+# Group of the templates bundled with and reviewed by pfund, e.g. "pfund_official/backtest_analysis"
+_OFFICIAL_GROUP = "pfund_official"
+
+# Shown for every template outside the official group, see Template._warn_if_third_party()
+_THIRD_PARTY_WARNING = (
+    "Warning: templates and the packages they require are third-party code that pfund does not review.\n"
+    + "Only use templates from authors you trust, and check every package {packages} before installing it."
+)
+
+# Templates already warned about in this process, so each is warned about once
+_warned_paths: set[Path] = set()
 
 
 class Template:
@@ -57,6 +77,116 @@ class Template:
                 f"no notebook file or bundled template named {name!r}"
             )
         return Path(str(bundled))
+
+    @property
+    def is_official(self) -> bool:
+        """Whether this is a template bundled with pfund (not a user's file of the same name)."""
+        official_dir = Path(str(files(_NOTEBOOKS_ROOT) / _OFFICIAL_GROUP)).resolve()
+        return self.path.resolve().is_relative_to(official_dir)
+
+    def _warn_if_third_party(self) -> None:
+        """Warn, once per template per process, that a non-official template is third-party code."""
+        path = self.path.resolve()
+        if self.is_official or path in _warned_paths:
+            return
+        _warned_paths.add(path)
+        warnings.warn(
+            f"pf.Template({self.name!r}) is not an official pfund template.\n"
+            + _THIRD_PARTY_WARNING.format(packages="it requires"),
+            UserWarning,
+            stacklevel=3,
+        )
+
+    def _check_dependencies(self) -> None:
+        """Check that this environment has the packages the template's PEP 723 header requires.
+
+        Used when the template runs in the current environment, i.e. pf.analyze(..., show=False),
+        instead of in its own sandbox; pfund never installs them.
+
+        Raises:
+            ImportError: If a required package is missing or at a version the header does not allow,
+                or the running Python does not match the header's `requires-python`.
+        """
+        import importlib.metadata
+        import platform
+
+        try:
+            from packaging.requirements import Requirement
+            from packaging.specifiers import SpecifierSet
+        except ImportError as err:
+            raise ImportError(
+                "packaging is required to check a template's dependencies. "
+                + "Install it with: pip install packaging"
+            ) from err
+
+        metadata = _read_script_metadata(self.path) or {}
+        label = f"pf.Template({self.name!r})"
+        python_version = platform.python_version()
+        if (requires_python := metadata.get("requires-python")) and not SpecifierSet(
+            requires_python
+        ).contains(python_version, prereleases=True):
+            raise ImportError(
+                f"{label} requires Python {requires_python}, this environment runs {python_version}"
+            )
+
+        problems: list[tuple[str, str]] = []  # (requirement, why)
+        for dependency in metadata.get("dependencies", []):
+            requirement = Requirement(dependency)
+            if requirement.marker is not None and not requirement.marker.evaluate():
+                continue
+            extras = (
+                f"[{','.join(sorted(requirement.extras))}]"
+                if requirement.extras
+                else ""
+            )
+            spec = f"{requirement.name}{extras}{requirement.specifier}"
+            try:
+                installed = importlib.metadata.version(requirement.name)
+            except importlib.metadata.PackageNotFoundError:
+                problems.append((spec, "not installed"))
+                continue
+            if not requirement.specifier.contains(installed, prereleases=True):
+                problems.append((spec, f"installed: {installed}"))
+        if not problems:
+            return
+
+        width = max(len(spec) for spec, _ in problems)
+        packages = " ".join(f'"{spec}"' for spec, _ in problems)
+        message = (
+            f"{label} needs packages that are missing or at the wrong version in this environment:\n"
+            + "".join(f"  {spec:<{width}}  ({why})\n" for spec, why in problems)
+            + "Add them with your package manager, e.g.:\n"
+            + f"  pip install {packages}\n"
+            + f"  uv add {packages}\n"
+            + f"  pixi add --pypi {packages}"
+        )
+        if not self.is_official:
+            message += "\n\n" + _THIRD_PARTY_WARNING.format(packages="above")
+        raise ImportError(message)
+
+    def _compute_metrics(self) -> Any:
+        """Import the notebook (no UI, no server) and return compute_metrics(**self.params).
+
+        A fresh module is loaded on every call and never added to sys.modules, so the same template
+        used twice with different parameters never shares state.
+
+        Raises:
+            NotImplementedError: If the template defines no compute_metrics(), i.e. it can only be
+                opened as a notebook.
+        """
+        module_name = f"_pfund_template_{self.path.stem}"
+        spec = importlib.util.spec_from_file_location(module_name, self.path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"cannot load {self.path} as a Python module")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        compute_metrics = getattr(module, "compute_metrics", None)
+        if not callable(compute_metrics):
+            raise NotImplementedError(
+                f"pf.Template({self.name!r}) defines no compute_metrics(), "
+                + "so it can only be opened as a notebook (show=True)"
+            )
+        return compute_metrics(**self.params)
 
     def __repr__(self) -> str:
         return f"Template({self.name!r}, params={self.params!r})"

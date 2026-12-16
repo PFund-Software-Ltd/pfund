@@ -1,38 +1,83 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Literal, overload
 
 if TYPE_CHECKING:
+    import subprocess
+
     from pfund.hub.template import Template
+
+
+@overload
+def analyze(
+    templates: list[Template | str],
+    show: Literal[True] = ...,
+    watch: bool = ...,
+    edit: bool = ...,
+) -> None: ...
+
+
+@overload
+def analyze(
+    templates: list[Template | str],
+    show: Literal[False],
+    watch: bool = ...,
+    edit: bool = ...,
+) -> list[Any]: ...
 
 
 def analyze(
     templates: list[Template | str],
+    show: bool = True,
     watch: bool = False,
     edit: bool = False,
-) -> None:
-    """Open analytics notebooks (marimo apps), each with its template's parameters.
+) -> list[Any] | None:
+    """Open analytics notebooks (marimo apps), or compute their metrics programmatically.
 
-    Every template is launched as its own `marimo run --sandbox` (or `marimo edit --sandbox`) server,
+    show=True (default): every template is launched as its own `marimo run --sandbox` (or `marimo edit --sandbox`) server,
     i.e. in an isolated env built by uv from the notebook's PEP 723 header, so each notebook brings
-    its own dependencies; this call does not wait for them. The parameters are passed as the
+    its own dependencies. This call blocks until every server has exited, e.g. shut down from
+    marimo's UI; Ctrl+C stops all of them. The parameters are passed as the
     notebook's "--key=value" CLI args; read them in the notebook with pf.hub.load_params(__file__),
     which keeps str values such as "007" as str (`mo.cli_args()` alone would turn it into 7).
+
+    show=False (programmatic use): no notebook is opened and no sandbox is used. Each template
+    is imported in the current environment and its compute_metrics(**template.params) is called,
+    e.g. by an agent or an optimization loop:
+
+        templates = [pf.Template("pfund_official/backtest_analysis", params={...}), ...]
+        for template, metrics in zip(templates, pf.analyze(templates, show=False)):
+            ...
+
+    The current environment must have the packages each template's PEP 723 header requires;
+    pfund checks them first and never installs them.
+
+    Templates other than the official ones ("pfund_official/...") are third-party code that pfund
+    does not review; a warning is shown once per template, in both modes.
 
     Args:
         templates: Notebooks to open, each a pf.Template (a notebook with its parameters), e.g.
             pf.Template("pfund_official/backtest_analysis", params={...}),
             or just its name for a template opened without parameters.
             The same template may appear more than once, e.g. with different parameters.
+        show: If True, open the notebooks and block until they are closed.
+            If False, return each template's compute_metrics() result instead.
         watch: If True, reload the app whenever the notebook file is saved,
             e.g. while developing your own template in another editor.
         edit: If True, open the notebook in marimo's editor instead of as a read-only app.
             Edits are saved back to the notebook file, so for a bundled template this
             modifies the installed pfund package; use pf.hub.copy_template() to edit a copy instead.
 
+    Returns:
+        None if `show` is True; otherwise each template's compute_metrics() result,
+        in the order of `templates`.
+
     Raises:
         FileNotFoundError: If a template name is neither a notebook file nor a bundled template.
-        ValueError, TypeError: If a template name's parameters are invalid, see pf.Template.
+        ValueError, TypeError: If a template name's parameters are invalid, see pf.Template,
+            or `watch`/`edit` is passed with show=False.
+        ImportError: If show=False and the current environment lacks a template's packages.
+        NotImplementedError: If show=False and a template defines no compute_metrics().
     """
     import importlib.util
     import subprocess
@@ -49,20 +94,68 @@ def analyze(
 
     # resolve every template before launching any, so a bad one opens nothing
     resolved = [t if isinstance(t, Template) else Template(t) for t in templates]
+
+    if not show:
+        if watch or edit:
+            raise ValueError("watch and edit only apply to show=True")
+        # check every template's packages before importing any
+        for template in resolved:
+            template._check_dependencies()
+        for template in resolved:
+            template._warn_if_third_party()
+        return [template._compute_metrics() for template in resolved]
+
     for template in resolved:
-        notebook_args = [
-            f"--{k}={_encode_parameter(v)}" for k, v in template.params.items()
-        ]
-        subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "marimo",
-                "edit" if edit else "run",
-                "--sandbox=uv",
-                *(["--watch"] if watch else []),
-                str(template.path),
-                "--",
-                *notebook_args,
+        template._warn_if_third_party()
+    servers: list[subprocess.Popen[bytes]] = []
+    try:
+        for template in resolved:
+            notebook_args = [
+                f"--{k}={_encode_parameter(v)}" for k, v in template.params.items()
             ]
+            servers.append(
+                subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "marimo",
+                        "edit" if edit else "run",
+                        "--sandbox=uv",
+                        *(["--watch"] if watch else []),
+                        str(template.path),
+                        "--",
+                        *notebook_args,
+                    ],
+                    # own process group, so _stop_server() can stop its uv and kernel processes too
+                    start_new_session=True,
+                )
+            )
+        for server in servers:
+            server.wait()
+    finally:
+        # on Ctrl+C or any error, never leave a server running
+        for server in servers:
+            _stop_server(server)
+
+
+def _stop_server(server: subprocess.Popen[bytes], timeout: float = 5.0) -> None:
+    """Stop a marimo server started by analyze() together with the processes it started."""
+    import os
+    import signal
+    import subprocess
+
+    if server.poll() is not None:
+        return
+    if os.name == "nt":
+        # /T stops the whole process tree, /F forces it
+        subprocess.run(
+            ["taskkill", "/T", "/F", "/PID", str(server.pid)], capture_output=True
         )
+        return
+    try:
+        os.killpg(server.pid, signal.SIGTERM)
+        server.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(server.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass

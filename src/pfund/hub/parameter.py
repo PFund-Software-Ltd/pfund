@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -14,6 +14,31 @@ from pathlib import Path
 _SCRIPT_METADATA_REGEX = re.compile(
     r"(?m)^# /// (?P<type>[a-zA-Z0-9-]+)$\s(?P<content>(^#(| .*)$\s)+)^# ///$"
 )
+
+
+def _read_script_metadata(path: str | Path) -> dict[str, Any] | None:
+    """Read a notebook's PEP 723 header (its "# /// script" block) as a dict, without running it.
+
+    Returns:
+        The parsed TOML, or None if the file has no "script" metadata block.
+
+    Raises:
+        ValueError: If the file has more than one "script" metadata block (invalid under PEP 723).
+    """
+    blocks = [
+        m
+        for m in _SCRIPT_METADATA_REGEX.finditer(Path(path).read_text())
+        if m.group("type") == "script"
+    ]
+    if not blocks:
+        return None
+    if len(blocks) > 1:
+        raise ValueError(f"{path} has more than one '# /// script' metadata block")
+    content = "".join(
+        line[2:] if line.startswith("# ") else line[1:]
+        for line in blocks[0].group("content").splitlines(keepends=True)
+    )
+    return tomllib.loads(content)
 
 
 def get_template_parameters(path: str | Path) -> dict[str, dict[str, object]] | None:
@@ -39,20 +64,10 @@ def get_template_parameters(path: str | Path) -> dict[str, dict[str, object]] | 
     Raises:
         ValueError: If the file has more than one "script" metadata block (invalid under PEP 723).
     """
-    blocks = [
-        m
-        for m in _SCRIPT_METADATA_REGEX.finditer(Path(path).read_text())
-        if m.group("type") == "script"
-    ]
-    if not blocks:
+    metadata = _read_script_metadata(path)
+    if metadata is None:
         return None
-    if len(blocks) > 1:
-        raise ValueError(f"{path} has more than one '# /// script' metadata block")
-    content = "".join(
-        line[2:] if line.startswith("# ") else line[1:]
-        for line in blocks[0].group("content").splitlines(keepends=True)
-    )
-    return tomllib.loads(content).get("tool", {}).get("pfund", {}).get("parameters")
+    return metadata.get("tool", {}).get("pfund", {}).get("parameters")
 
 
 # Python types a template can declare a parameter as, e.g. `{ type = "float" }`
@@ -149,7 +164,7 @@ def _decode_parameter(value: object) -> object:
     return value
 
 
-def load_params(path: str | Path) -> dict[str, object]:
+def load_params(path: str | Path) -> dict[str, Any]:
     """Read the parameters passed to a notebook by pf.analyze(), from inside that notebook.
 
     Use it in place of `mo.cli_args()`, which turns e.g. a str "007" into the int 7:
@@ -163,14 +178,22 @@ def load_params(path: str | Path) -> dict[str, object]:
         The parameters. If the notebook declares `[tool.pfund.parameters]` in its PEP 723 header,
         only the declared ones, with their declared types and with defaults filled in for
         missing ones; otherwise every CLI arg as `mo.cli_args()` read it.
+        An empty dict if the notebook is imported instead of run by marimo.
 
     Raises:
         ValueError: If a required parameter is missing.
         TypeError: If a value does not match its declared type.
     """
     import marimo as mo
+    from marimo._runtime.context import ContextNotInitializedError
 
-    values = {name: _decode_parameter(value) for name, value in mo.cli_args().items()}
+    try:
+        cli_args = mo.cli_args()
+    except ContextNotInitializedError:
+        # the notebook is imported, not run by marimo, e.g. by pf.analyze(..., show=False),
+        # which passes the parameters to compute_metrics() directly
+        return {}
+    values = {name: _decode_parameter(value) for name, value in cli_args.items()}
     spec = get_template_parameters(path)
     if spec is None:
         return values

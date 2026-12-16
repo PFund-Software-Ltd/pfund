@@ -24,26 +24,31 @@ import marimo
 __generated_with = "0.26.1"
 app = marimo.App(width="columns")
 
-
-@app.cell(column=0)
-def _():
+with app.setup:
     import marimo as mo
 
     import pfund as pf
 
-    return mo, pf
-
-
-@app.cell(hide_code=True)
-def _(pf):
-    # parameters passed by pf.analyze(), declared in [tool.pfund.parameters] in the header above
+    # parameters passed by pf.analyze(), declared in [tool.pfund.parameters] in the header above;
+    # empty when the notebook is imported instead of run by marimo
     params = pf.hub.load_params(__file__)
-    return (params,)
 
 
-@app.cell
-def _(params):
-    params
+@app.function
+def compute_metrics(test_param: int = 0) -> dict:
+    """Compute the backtest's metrics: the template's entry point for programmatic use.
+
+    pf.analyze(..., show=False) calls compute_metrics(**template.params);
+    the cells below call it with `params`.
+    """
+    return {"test_param": test_param, "dummy_metric": test_param * 2}
+
+
+@app.cell(column=0)
+def _():
+    metrics = compute_metrics(**params)
+    metrics
+    return
 
 
 @app.cell

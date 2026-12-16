@@ -30,20 +30,41 @@ import marimo
 
 app = marimo.App()
 
-
-@app.cell
-def _():
+with app.setup:
     import marimo as mo
 
     import pfund as pf
-    return mo, pf
 
-
-@app.cell(hide_code=True)
-def _(pf):
-    # parameters passed by pf.analyze(), declared in [tool.pfund.parameters] in the header above
+    # parameters passed by pf.analyze(), declared in [tool.pfund.parameters] in the header above;
+    # empty when the notebook is imported instead of run by marimo
     params = pf.hub.load_params(__file__)
-    return (params,)
+
+
+@app.function
+def compute_metrics() -> dict:
+    \"\"\"Compute this template's metrics: the template's entry point for programmatic use.
+
+    pf.analyze(..., show=False) imports this notebook without opening it, calls
+    compute_metrics(**template.params) and returns its result. The cells below call it too,
+    with `params`, so the notebook and programmatic use share the same computation.
+
+    Guidelines:
+        - Take each parameter declared in [tool.pfund.parameters] as a keyword argument,
+          with the same default, e.g. `def compute_metrics(run_name: str, slippage: float = 0.0)`.
+        - Use only names from the setup cell and other @app.function's (marimo's rule for
+          functions reusable outside the notebook): put every import in the setup cell.
+        - Do not read UI elements: if a UI control should change the result,
+          make it a parameter and pass the control's value in from a cell.
+        - Return the results as a dict, e.g. {"sharpe_ratio": 1.2, "max_drawdown": -0.18}.
+    \"\"\"
+    return {}
+
+
+@app.cell
+def _():
+    metrics = compute_metrics(**params)
+    metrics
+    return
 
 
 if __name__ == "__main__":
