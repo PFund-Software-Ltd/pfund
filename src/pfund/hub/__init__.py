@@ -48,7 +48,7 @@ with app.setup:
 
 
 @app.function
-def compute_metrics() -> dict:
+def compute_metrics(params) -> dict:
     \"\"\"Compute this template's metrics: the template's entry point for programmatic use.
 
     pf.analyze(..., show=False) imports this notebook without opening it, calls
@@ -65,13 +65,6 @@ def compute_metrics() -> dict:
         - Return the results as a dict, e.g. {"sharpe_ratio": 1.2, "max_drawdown": -0.18}.
     \"\"\"
     return {}
-
-
-@app.cell
-def _():
-    metrics = compute_metrics(**params)
-    metrics
-    return
 
 
 if __name__ == "__main__":

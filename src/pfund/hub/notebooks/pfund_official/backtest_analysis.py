@@ -10,6 +10,9 @@
 #     "quantstats==0.0.86",
 #     "backtesting==0.6.6",
 #     "vectorbt==1.2.2",
+#     "pfeed==0.0.25",
+#     "pfund-blocks==0.0.7",
+#     "polars==2.2.0",
 # ]
 #
 # [tool.uv.sources]
@@ -33,22 +36,10 @@ __generated_with = "0.26.1"
 app = marimo.App(width="columns")
 
 with app.setup:
-    import os
-    import re
-
-    import duckdb
     import marimo as mo
+    import jquantstats as jq
     import polars as pl
-    from pfeed.io.ducklake_io import DuckLakeIO
-    from pfund_blocks.enums.env import Environment
-
     import pfund as pf
-    from pfund._pfeed_source.base.data_model import PFundBaseDataModel
-    from pfund._pfeed_source.component.data_model import DataArtifact
-    from pfund.backtest._mixins import product_backtest_mixin
-    from pfund.backtest._mixins.strategy_mixin import BacktestStrategyMixin
-    from pfund.components.bar_dataframe import INDEX_COL, PIVOT_COLS
-    from pfund.enums import ComponentType
 
     # parameters passed by pf.analyze(), declared in [tool.pfund.parameters] in the header above;
     # empty when the notebook is imported instead of run by marimo
@@ -56,98 +47,67 @@ with app.setup:
 
 
 @app.function
-def load_backtest_df(
-    strategy: str,
-    engine: str,
-    project: str,
-    run: str,
-    split: str,
-    mode: str,
-    datalake_path: str,
-) -> pl.DataFrame:
-    """Read a strategy's backtest df saved by strategy.save_df(), see pf.hub.get_backtest_params() for the parameters.
+def compute_metrics(params) -> dict:
+    """Compute this template's metrics: the template's entry point for programmatic use.
 
-    Reads the strategy's DuckLake read-only: the same dir, schema and table names
-    PFundComponentDataHandler._create_dataset_key() and TradingStore.setup_lakehouse() write to,
-    sorted like PFundComponentDataHandler._sort_data_artifact().
+    pf.analyze(..., show=False) imports this notebook without opening it, calls
+    compute_metrics(**template.params) and returns its result. The cells below call it too,
+    with `params`, so the notebook and programmatic use share the same computation.
 
-    Raises:
-        FileNotFoundError: If the strategy has no saved backtest df at these parameters.
-        NotImplementedError: If it is a portfolio backtest df, only product backtests are supported.
+    Guidelines:
+        - Take each parameter declared in [tool.pfund.parameters] as a keyword argument,
+          with the same default, e.g. `def compute_metrics(run_name: str, slippage: float = 0.0)`.
+        - Use only names from the setup cell and other @app.function's (marimo's rule for
+          functions reusable outside the notebook): put every import in the setup cell.
+        - Do not read UI elements: if a UI control should change the result,
+          make it a parameter and pass the control's value in from a cell.
+        - Return the results as a dict, e.g. {"sharpe_ratio": 1.2, "max_drawdown": -0.18}.
     """
-    env = str(Environment.BACKTEST)
-    component_type = ComponentType.strategy.to_plural()
-    base_path = os.path.join(
-        datalake_path,
-        engine,
-        PFundBaseDataModel.RUNS_DIR_NAME,
-        env,
+    return {}
+
+
+@app.function(hide_code=True)
+def load_df(params) -> pl.DataFrame:
+    """Read the strategy's backtest df saved by strategy.save_df(), see pf.hub.get_backtest_params() for params."""
+    import os
+
+    import duckdb
+
+    from pfund._pfeed_source.component.data_handler import PFundComponentDataHandler
+
+    strategy, project, run = params["strategy"], params["project"], params["run"]
+    path = os.path.join(
+        params["datalake_path"],
+        params["engine"],
+        "runs",
+        "BACKTEST",
         project,
         run,
-        component_type,
+        "strategies",
         strategy,
-        DataArtifact.TRADING_DF_DIR_NAME,
+        "trading_df",
     )
-    catalog_path = os.path.join(base_path, DuckLakeIO.CATALOG_FILE_NAME)
-    if not os.path.isfile(catalog_path):
-        raise FileNotFoundError(
-            f"'{strategy}' has no saved backtest df in {base_path}, call strategy.save_df() first"
-        )
-    sep = DuckLakeIO.NAME_SEPARATOR
-    schema = sep.join([env, project, run])
-    # e.g. "721_1d/val/fold=3" -> "split_721_1d__val__fold_3", like the DuckLake-safe names of the stored split dirs
+    # e.g. "721_1d/val/fold=3" -> "split_721_1d__val__fold_3", the DuckLake-safe names save_df() writes
     split_parts = [
-        re.sub(r"[^A-Za-z0-9_-]", "_", part) for part in f"split={split}".split("/")
+        PFundComponentDataHandler.sanitize_table_name(part)
+        for part in f"split={params['split']}".split("/")
     ]
-    table = sep.join([component_type, strategy, *split_parts, mode])
-
-    data_path = os.path.join(base_path, DuckLakeIO.DATA_DIR_NAME, "")
-    conn = duckdb.connect()
-    try:
+    schema = "__".join(["BACKTEST", project, run])
+    table = "__".join(["strategies", strategy, *split_parts, params["mode"]])
+    with duckdb.connect() as conn:
         conn.execute("SET TimeZone = 'UTC'")
         conn.execute(
             "ATTACH ? AS lake (DATA_PATH ?, READ_ONLY)",
-            [f"ducklake:sqlite:{catalog_path}", data_path],
+            [f"ducklake:sqlite:{path}/pfeed.db", f"{path}/data/"],
         )
-        is_stored = conn.execute(
-            "SELECT count(*) FROM duckdb_tables() WHERE database_name = 'lake' AND schema_name = ? AND table_name = ?",
-            [schema, table],
-        ).fetchone()
-        if not is_stored or is_stored[0] == 0:
-            raise FileNotFoundError(
-                f"'{strategy}' has no saved backtest df for split={split} mode={mode} in {base_path}, "
-                + "call strategy.save_df() inside the same engine.use_split() first"
-            )
-        columns = [
-            row[0]
-            for row in conn.execute(f'DESCRIBE lake."{schema}"."{table}"').fetchall()
-        ]
-        sort_cols = [
-            col
-            for col in (BacktestStrategyMixin.CHUNK_COL, INDEX_COL, PIVOT_COLS[0])
-            if col in columns
-        ]
-        order_by = (
-            f" ORDER BY {', '.join(f'"{col}"' for col in sort_cols)}"
-            if sort_cols
-            else ""
-        )
-        df = conn.sql(f'SELECT * FROM lake."{schema}"."{table}"{order_by}').pl()
-    finally:
-        conn.close()
-    if not set(product_backtest_mixin.OUTPUT_COLS).issubset(df.columns):
-        raise NotImplementedError(
-            f"'{strategy}' backtest df is not a product backtest df (missing {list(product_backtest_mixin.OUTPUT_COLS)}), "
-            + "only product backtests are supported for now"
-        )
-    return df
+        return conn.sql(
+            f'SELECT * FROM lake."{schema}"."{table}" ORDER BY chunk_num, date, product'
+        ).pl()
 
 
-@app.cell(column=0)
+@app.cell
 def _():
-    metrics = compute_metrics(**params)
-    metrics
-    return
+    load_df(params)
 
 
 @app.cell

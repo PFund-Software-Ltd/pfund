@@ -299,6 +299,15 @@ class PFundComponentDataHandler(
             case _:
                 assert_never(data_model.artifact_type)
 
+    @staticmethod
+    def sanitize_table_name(name: str) -> str:
+        """Replaces every character outside [A-Za-z0-9_-] with "_", e.g. "split=721_1d" -> "split_721_1d".
+
+        DuckLake falls back to a UUID directory name if a table name contains characters
+        outside [A-Za-z0-9_-] (e.g. "=" in "split=721_1d"/"fold=0" or "." in "72.5-17.5-10").
+        """
+        return re.sub(r"[^A-Za-z0-9_-]", "_", name)
+
     def _create_dataset_key(self) -> DatasetKey:
         data_model = self._data_model
         component = data_model.component
@@ -317,10 +326,8 @@ class PFundComponentDataHandler(
             if data_model.artifact_type != ArtifactType.source:
                 split_parts = backtest_component._get_split_relative_path().parts
                 if data_model.artifact_type == ArtifactType.data:
-                    # DuckLake falls back to a UUID directory name if a table name contains characters
-                    # outside [A-Za-z0-9_-] (e.g. "=" in "split=721_1d"/"fold=0" or "." in "72.5-17.5-10").
                     split_parts = tuple(
-                        re.sub(r"[^A-Za-z0-9_-]", "_", part) for part in split_parts
+                        self.sanitize_table_name(part) for part in split_parts
                     )
                 name |= dict(
                     zip(

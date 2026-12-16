@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 @overload
 def analyze(
-    templates: list[Template | str],
+    templates: Template | str | list[Template | str],
     show: Literal[True] = ...,
     watch: bool = ...,
     edit: bool = ...,
@@ -19,7 +19,7 @@ def analyze(
 
 @overload
 def analyze(
-    templates: list[Template | str],
+    templates: Template | str | list[Template | str],
     show: Literal[False],
     watch: bool = ...,
     edit: bool = ...,
@@ -27,7 +27,7 @@ def analyze(
 
 
 def analyze(
-    templates: list[Template | str],
+    templates: Template | str | list[Template | str],
     show: bool = True,
     watch: bool = False,
     edit: bool = False,
@@ -59,6 +59,7 @@ def analyze(
         templates: Notebooks to open, each a pf.Template (a notebook with its parameters), e.g.
             pf.Template("pfund_official/backtest_analysis", params={...}),
             or just its name for a template opened without parameters.
+            A single template or name may be passed on its own instead of a list.
             The same template may appear more than once, e.g. with different parameters.
         show: If True, open the notebooks and block until they are closed.
             If False, return each template's compute_metrics() result instead.
@@ -92,6 +93,8 @@ def analyze(
     from pfund.hub.parameter import _encode_parameter
     from pfund.hub.template import Template
 
+    if isinstance(templates, (Template, str)):
+        templates = [templates]
     # resolve every template before launching any, so a bad one opens nothing
     resolved = [t if isinstance(t, Template) else Template(t) for t in templates]
 
