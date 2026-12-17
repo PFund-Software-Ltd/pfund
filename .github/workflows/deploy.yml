@@ -63,7 +63,7 @@ jobs:
         # your package + its dependencies (pdoc imports it for the API reference)
         # + the dev group, which has afterpython (`uv add --dev afterpython`), at uv.lock's versions.
         # A marimo afterpython/README.py needs `uv add --dev "afterpython[marimo]"` instead.
-        run: uv sync --locked
+        run: uv sync --locked --all-extras
 
       - name: Install website dependencies
         run: pnpm install
