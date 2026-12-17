@@ -49,7 +49,6 @@ pfund-blocks = ">=0.0.8"
 pfund-kit = ">=0.1.27"
 pfeed = ">=0.0.27"
 # mtflow = ">=0.0.1.dev2"
-# pfund-plot = ">=0.0.6"
 apscheduler = ">=3.11.3"
 numba = ">=0.68.1"
 
@@ -80,7 +79,6 @@ vectorbt = { version = ">=1.2.2", env-markers = "python_version < '3.15'" }
 # pfeed = { path = "../pfeed", editable = true }
 # mtflow = { path = "../mtflow", editable = true }
 # pfund-blocks = { path = '../pfund-blocks', editable = true }
-# pfund-plot = { path = '../pfund-plot', editable = true }
 memray = ">=1.19.3"
 jax = ">=0.12.0.1"
 equinox = ">=0.13.8"

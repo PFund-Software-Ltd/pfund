@@ -1,28 +1,26 @@
 [project]
 name = "pfund"
 version = "0.0.25"
-description = "An ML-Powered Algo-Trading Framework for Stocks, Futures, Crypto and Anything Tradable. Supports Vectorized and Event-Driven Backtesting, Paper and Live Trading"
+description = "The Algo-Trading Framework for Polars"
 license = "Apache-2.0"
 authors = [
     {name = "Stephen Yau", email = "softwareentrepreneer+pfund@gmail.com"}
 ]
 readme = "README.md"
 keywords = [
+    "polars",
     "algo-trading",
     "algorithmic-trading",
     "quant",
+    "quantitative-research",
     "quantitative-finance",
     "trading",
     "backtesting",
-    "event-driven",
-    "live-trading",
-    "paper-trading",
+    "dataframe",
     "machine-learning",
     "stocks",
     "futures",
-    "options",
     "crypto",
-    "defi",
 ]
 classifiers = [
     "Operating System :: OS Independent",
@@ -44,7 +42,6 @@ dependencies = [
     "pfund-kit>=0.1.27",
     "pfeed>=0.0.27",
     # "mtflow>=0.0.1.dev2",
-    # "pfund-plot"
     "apscheduler>=3.11.3",
     "numba>=0.68.1",
 ]
