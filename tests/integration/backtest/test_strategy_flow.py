@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from pfund.backtest.cv.recipe import DatasetSplitsDict
 
 import datetime
+import sys
 import warnings
 
 import numpy as np
@@ -1225,6 +1226,9 @@ def test_strategy_backtest_under_walk_forward_cv(fake_data_config: pf.DataConfig
     assert val_date_ranges[0][1] < val_date_ranges[1][0]
 
 
+@pytest.mark.skipif(
+    sys.version_info >= (3, 15), reason="ray is not installed on python 3.15"
+)
 def test_chunked_strategy_backtest_matches_each_chunk_backtested_alone(
     fake_data_config: pf.DataConfig,
 ):

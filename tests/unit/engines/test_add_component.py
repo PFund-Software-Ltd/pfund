@@ -14,6 +14,8 @@ if TYPE_CHECKING:
 
     from pfund.components.models.model_base import BaseModel
 
+import sys
+
 import pytest
 from pfund_blocks.resolution import Resolution
 from sklearn.linear_model import LinearRegression
@@ -65,6 +67,9 @@ def create_actor(mocker: MockerFixture) -> Any:
 @pytest.fixture
 def ray_get(mocker: MockerFixture) -> Any:
     """Lets a proxy call its (fake) actor: no Ray startup, ray.get returns the value as is."""
+    # ray doesn't support python 3.15 yet, see pyproject.toml
+    if sys.version_info >= (3, 15):
+        pytest.skip("ray is not installed on python 3.15")
     mocker.patch("pfund_kit.utils.ray.setup_ray")
     return mocker.patch("ray.get", side_effect=lambda ref: ref)
 

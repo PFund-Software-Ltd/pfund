@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 import contextlib
 import datetime
+import sys
 
 import polars as pl
 import pytest
@@ -857,6 +858,9 @@ class FakeRay:
 
 @pytest.fixture
 def fake_ray(mocker: MockerFixture) -> FakeRay:
+    # ray doesn't support python 3.15 yet, see pyproject.toml
+    if sys.version_info >= (3, 15):
+        pytest.skip("ray is not installed on python 3.15")
     import pfund_kit.utils.ray as ray_utils
     import ray
 
@@ -1173,12 +1177,8 @@ class TestUseSplit:
         assert split_engine.context._active_split is None
 
     @pytest.mark.parametrize("prop", ["X", "df", "signals_df", "data_df", "full_df"])
-    def test_all_dfs_require_use_split_after_build(
-        self, split_model: Any, prop: str
-    ):
-        with pytest.raises(
-            RuntimeError, match=rf"model\.{prop} needs a dataset split"
-        ):
+    def test_all_dfs_require_use_split_after_build(self, split_model: Any, prop: str):
+        with pytest.raises(RuntimeError, match=rf"model\.{prop} needs a dataset split"):
             getattr(split_model, prop)
 
     def test_load_df_requires_use_split_after_build(self, split_model: Any):
@@ -1213,9 +1213,12 @@ class TestUseSplit:
                 "close"
             ).to_list() == [105.0, 106.0]
             assert split_model.full_df.get_column("date").to_list() == SPLIT_DATES[:7]
-            assert split_model.get_df(kind="full", window_size=2).get_column(
-                "date"
-            ).to_list() == SPLIT_DATES[5:7]
+            assert (
+                split_model.get_df(kind="full", window_size=2)
+                .get_column("date")
+                .to_list()
+                == SPLIT_DATES[5:7]
+            )
 
         with split_engine.use_split("val"):
             assert split_model.data_df.get_column("close").to_list() == [107.0, 108.0]
@@ -1410,13 +1413,16 @@ class TestTrainedOn:
         recipe = SplitRecipe.from_input(721, split_resolution="1d")
         # open-ended (live trading) and nosplit (whole range in backtesting) are valid
         assert DataSelection() == DataSelection(data_start=None, data_end=None)
-        assert DataSelection(
-            data_start=datetime.date(2024, 1, 1),
-            data_end=datetime.date(2024, 1, 10),
-            split_recipe=recipe,
-            part="test",
-            fold=None,
-        ).part == "test"
+        assert (
+            DataSelection(
+                data_start=datetime.date(2024, 1, 1),
+                data_end=datetime.date(2024, 1, 10),
+                split_recipe=recipe,
+                part="test",
+                fold=None,
+            ).part
+            == "test"
+        )
         with pytest.raises(ValidationError, match="data_start"):
             DataSelection(
                 data_start=datetime.date(2024, 1, 11),
