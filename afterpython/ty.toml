@@ -14,7 +14,17 @@
 # files and folders that are not type checked (gitignore-style patterns)
 # exclude = ["tests/"]
 # content notebooks (marimo examples etc.) are demos, not package code
-exclude = ["afterpython/"]
+exclude = [
+    "afterpython/",
+    # deprecated code kept for reference, not maintained
+    "**/*_DEPRECATED*",
+    # hub notebooks (marimo) are user-facing templates, not package code
+    "src/pfund/hub/",
+]
+
+[analysis]
+# mtflow is an optional dependency (not installed by default), imported only for typing / lazily
+allowed-unresolved-imports = ["mtflow", "mtflow.**"]
 
 [terminal]
 # exit with an error on warnings too, not only on errors

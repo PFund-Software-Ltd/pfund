@@ -10,7 +10,7 @@ from pfund._pfeed_source.engine.data_handler import PFundEngineDataHandler
 
 
 class PFundEngineDataModel(PFundBaseDataModel):
-    DataHandler: ClassVar[type[PFundEngineDataHandler]] = PFundEngineDataHandler
+    DataHandler: ClassVar[type[PFundEngineDataHandler]] = PFundEngineDataHandler  # ty: ignore[incompatible-mutable-override]
 
     @property
     def db_path(self) -> Path:

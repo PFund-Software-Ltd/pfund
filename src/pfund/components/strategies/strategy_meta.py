@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 from abc import ABCMeta
 from collections.abc import Callable
@@ -31,6 +31,8 @@ class MetaStrategy(ABCMeta):
             # __init__ is already the wrapper below — never wrap a wrapper
             is_already_wrapped = getattr(original_init, "__pfund_init_wrapper__", False)
             if original_init is not None and not is_already_wrapped:
+                # __init__ / __original_init__ are set dynamically, invisible to the type checker
+                user_cls = cast("Any", cls)
 
                 def init_in_correct_order(self: Any, *args: Any, **kwargs: Any):
                     # force to init the BaseClass first, e.g. BaseStrategy
@@ -38,11 +40,11 @@ class MetaStrategy(ABCMeta):
                     # framework init FIRST, with the user's exact args
                     BaseClass.__init__(self, *args, **kwargs)
                     # user's own __init__ body SECOND, same args
-                    cls.__original_init__(self, *args, **kwargs)
+                    user_cls.__original_init__(self, *args, **kwargs)
 
-                init_in_correct_order.__pfund_init_wrapper__ = True
-                cls.__init__ = init_in_correct_order
+                cast("Any", init_in_correct_order).__pfund_init_wrapper__ = True
+                user_cls.__init__ = init_in_correct_order
                 # per-class store (no hasattr guard: each class must record its OWN init;
                 # hasattr saw the parent's inherited attr and skipped the child's)
-                cls.__original_init__ = original_init
+                user_cls.__original_init__ = original_init
         return cls

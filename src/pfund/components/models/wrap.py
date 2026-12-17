@@ -5,13 +5,12 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from pfund.components.actor_proxy import ActorProxy
     from pfund.components.models.model_base import BaseModel, UnderlyingModel
-    from pfund.typing import ModelT
 
 
 __all__ = ["wrap_model"]
 
 
-def wrap_model(
+def wrap_model[ModelT: BaseModel](
     model: UnderlyingModel | ModelT | ActorProxy[ModelT],
 ) -> ModelT | ActorProxy[ModelT]:
     """Wraps a sklearn/pytorch/jax model into a pfund model"""
@@ -19,7 +18,7 @@ def wrap_model(
     from pfund.components.models.model_base import BaseModel
 
     if isinstance(model, (ActorProxy, BaseModel)):
-        return model
+        return cast("ModelT | ActorProxy[ModelT]", model)
     for wrap in (_wrap_sklearn, _wrap_pytorch):
         if (pfund_model := wrap(model)) is not None:
             pfund_model._set_name(type(model).__name__)

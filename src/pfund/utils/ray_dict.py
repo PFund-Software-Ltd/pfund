@@ -1,12 +1,12 @@
 # VIBE-CODED
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from collections.abc import Iterator
 
 if TYPE_CHECKING:
-    from ray.actor import ActorHandle
+    from ray.actor import ActorClass, ActorHandle
 
 
 class _SharedDictActor:
@@ -49,10 +49,10 @@ class _SharedDictActor:
         return len(self._data)
 
 
-_RemoteSharedDictActor: type | None = None
+_RemoteSharedDictActor: ActorClass[_SharedDictActor] | None = None
 
 
-def _get_remote_actor_class() -> type:
+def _get_remote_actor_class() -> ActorClass[_SharedDictActor]:
     global _RemoteSharedDictActor
     if _RemoteSharedDictActor is None:
         import ray
@@ -82,7 +82,9 @@ class RayCompatibleDict:
         if self._actor is not None:
             return
         actor_cls = _get_remote_actor_class()
-        self._actor = actor_cls.remote(self._data)
+        self._actor = cast(
+            "ActorHandle[_SharedDictActor]", actor_cls.remote(self._data)
+        )
         self._data = None
 
     def disable_ray(self) -> None:
@@ -90,7 +92,7 @@ class RayCompatibleDict:
         if self._actor is not None:
             import ray
 
-            self._data = ray.get(self._actor.get_all.remote())
+            self._data = cast("dict[str, Any]", ray.get(self._actor.get_all.remote()))
             self._actor = None
 
     @property

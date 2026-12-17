@@ -614,7 +614,7 @@ class TestWithoutDfs:
         model = strategy.add_model(LinearRegression(), name="lr")
         model.add_feature(shared_feat)
 
-        components = (strategy, model, shared_feat)
+        components = cast("tuple[BacktestMixin, ...]", (strategy, model, shared_feat))
         stores = self._stores(*components)
         dfs = [_wide_df(i + 1) for i in range(len(stores))]
         for store, df in zip(stores, dfs, strict=True):
@@ -1122,7 +1122,7 @@ class TestUseSplit:
         assert len(shared_warnings) == 1
         assert len(shared_feat.X) == 7
         split_engine.clear_split()
-        assert len(shared_feat._get_trading_df()) == 10
+        assert len(cast("BacktestMixin", shared_feat)._get_trading_df()) == 10
 
     def test_switching_splits_maps_on_the_whole_range(
         self, split_engine: BacktestEngine, split_model: Any

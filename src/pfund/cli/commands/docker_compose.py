@@ -69,4 +69,6 @@ def docker_compose(ctx):
     # call its callback within the CURRENT context so our ctx.args (the user's
     # --env-file and compose subcommand) is preserved; ctx.forward/ctx.invoke would
     # build a fresh child context with empty args and silently drop them.
-    _kit_docker_compose.callback()
+    callback = _kit_docker_compose.callback
+    assert callback is not None
+    callback()

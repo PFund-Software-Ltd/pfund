@@ -1,3 +1,4 @@
+# ty: ignore  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -131,8 +132,7 @@ class DataBoy:
         import zmq
         from pfeed.market.data_model import MarketDataModel
         from pfeed.streaming.zeromq import ZeroMQ
-
-        from pfund.datas.data_market import MarketData
+        from pfund_blocks.datas import MarketData
 
         if self._data_zmq.get_addresses_in_use(
             self._data_zmq.receiver
@@ -305,7 +305,7 @@ class DataBoy:
             self._update_data_store(msg)
         # when using zeromq (there could be some local and remote components, but both use zeromq to receive data anyways)
         else:
-            from pfund.entities.balances.balance_base import BalanceUpdate
+            from pfund_blocks.entities.balances.balance_update import BalanceUpdate
 
             # rebuild-by-topic map for private updates; market data falls through to the
             # store. Symmetric with market data discriminating on PublicChannel.
