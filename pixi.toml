@@ -47,7 +47,7 @@ scripts = ["scripts/link-venv.sh"]
 [pypi-dependencies]
 pfund-blocks = ">=0.0.8"
 pfund-kit = ">=0.1.27"
-pfeed = ">=0.0.26"
+pfeed = ">=0.0.27"
 # mtflow = ">=0.0.1.dev2"
 # pfund-plot = ">=0.0.6"
 apscheduler = ">=3.11.3"
@@ -55,7 +55,7 @@ numba = ">=0.68.1"
 
 [feature.optional.pypi-dependencies]
 # TODO: remove the env-markers when ray supports python 3.15
-pfeed = { version = ">=0.0.26", extras = ["ray"], env-markers = "python_version < '3.15'" }
+pfeed = { version = ">=0.0.27", extras = ["ray"], env-markers = "python_version < '3.15'" }
 ta-lib = ">=0.8.4"
 joblib = ">=1.6.0"
 scikit-learn = ">=1.10.0"
