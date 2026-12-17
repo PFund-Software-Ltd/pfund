@@ -405,11 +405,12 @@ class BacktestStrategyMixin(BacktestMixin):
             raise ValueError("the dataframe must be sorted by 'date' (ascending)")
 
         # the mode (product/portfolio) is unknown until backtest() runs, so both modes'
-        # output columns are reserved, plus the engine's chunk column;
-        # an input column with the same name would be silently overwritten
+        # output columns are reserved, plus 'remark' (added in _postprocess_for_vectorized_backtest())
+        # and the engine's chunk column; an input column with the same name would be silently overwritten
         reserved_cols = {
             *product_backtest_mixin.OUTPUT_COLS,
             *portfolio_backtest_mixin.OUTPUT_COLS,
+            "remark",
             BacktestStrategyMixin.CHUNK_COL,
         }
         clashing_cols = [c for c in df.columns if c in reserved_cols]
