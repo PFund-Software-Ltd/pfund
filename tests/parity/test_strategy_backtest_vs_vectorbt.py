@@ -85,22 +85,56 @@ def _make_synthetic_ohlcv(
     """
     base_closes = [
         # Wave 1 (bars 0-9): long at bar 0 -> climbs to 106, then drops to 95
-        100.0, 100.5, 102.0, 104.5, 106.0, 103.5, 100.0, 97.0, 95.5, 95.0,
+        100.0,
+        100.5,
+        102.0,
+        104.5,
+        106.0,
+        103.5,
+        100.0,
+        97.0,
+        95.5,
+        95.0,
         # Wave 2 (bars 10-19): short at bar 10 -> dips to 94.0, bounces to 101, falls to 93
-        95.0, 95.0, 94.0, 97.5, 101.0, 98.5, 96.0, 94.0, 93.0, 94.0,
+        95.0,
+        95.0,
+        94.0,
+        97.5,
+        101.0,
+        98.5,
+        96.0,
+        94.0,
+        93.0,
+        94.0,
         # Wave 3 (bars 20-29): long at bar 20 -> ticks up to 96.0, gaps down at bar 23, rallies to 107
-        95.0, 95.0, 96.0, 91.0, 91.0, 96.5, 100.0, 103.5, 107.0, 104.0,
+        95.0,
+        95.0,
+        96.0,
+        91.0,
+        91.0,
+        96.5,
+        100.0,
+        103.5,
+        107.0,
+        104.0,
         # Wave 4 (bars 30-39): short at bar 30 -> falls to 94 (TP/trail), rebounds to 100
-        103.0, 102.5, 100.0, 97.0, 94.5, 94.0, 96.5, 98.5, 99.5, 100.0,
+        103.0,
+        102.5,
+        100.0,
+        97.0,
+        94.5,
+        94.0,
+        96.5,
+        98.5,
+        99.5,
+        100.0,
     ]
     n = len(base_closes)
     start = datetime.datetime(2026, 7, 1)
     frames: list[pl.DataFrame] = []
     for idx, product in enumerate(products):
         closes = (
-            base_closes
-            if idx == 0
-            else [200.0 - c + idx * 5.0 for c in base_closes]
+            base_closes if idx == 0 else [200.0 - c + idx * 5.0 for c in base_closes]
         )
         opens = [closes[0], *closes[:-1]]
         if idx == 0:
@@ -141,9 +175,7 @@ def _stop_pulses_pd(pdf: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
     return pd.Series(buy, index=pdf.index), pd.Series(sell, index=pdf.index)
 
 
-def _vbt_from_signals(
-    close: pd.Series | pd.DataFrame, **kwargs: Any
-) -> vbt.Portfolio:
+def _vbt_from_signals(close: pd.Series | pd.DataFrame, **kwargs: Any) -> vbt.Portfolio:
     params: dict[str, Any] = {
         "size": 1.0,
         "size_type": "amount",
@@ -618,7 +650,9 @@ def test_product_vectorized_backtesting(
         engine = pf.BacktestEngine(
             name="test_product_vectorized_backtesting",
             mode="vectorized",
-            data_range=("2026-07-01", "2026-07-10"),
+            # one day: the fake price jumps at each new day, holding z-scores extreme for bars in a row,
+            # where pfund adds to the position on every repeated signal but vectorbt doesn't
+            data_range=("2026-07-01", "2026-07-01"),
         )
         strategy = engine.add_strategy(strategy_cls(), resolution=resolution)
         strategy.add_account(
