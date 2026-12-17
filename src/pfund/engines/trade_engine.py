@@ -26,6 +26,10 @@ from pfeed.io.table_io import TableIO
 from pfeed.streaming.zeromq import (
     ZeroMQDataChannel,
 )
+from pfund_blocks.entities.balances.balance_update import BalanceUpdate
+from pfund_blocks.entities.orders.order_update import OrderUpdate
+from pfund_blocks.entities.positions.position_update import PositionUpdate
+from pfund_blocks.entities.trades.trade_update import TradeUpdate
 from pfund_blocks.enums import DataCategory
 from pfund_blocks.enums.env import Environment
 

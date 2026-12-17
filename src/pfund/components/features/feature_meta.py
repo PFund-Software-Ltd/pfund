@@ -82,8 +82,8 @@ class MetaFeature(ABCMeta):
             return "indicator"
         return ""
 
-    @classmethod
-    def _assert_required_arg(mcs, cls: type, init_args: list[str]) -> None:
+    @staticmethod
+    def _assert_required_arg(cls: type, init_args: list[str]) -> None:
         required_arg = MetaFeature._get_required_arg(cls)
         if not required_arg:
             return

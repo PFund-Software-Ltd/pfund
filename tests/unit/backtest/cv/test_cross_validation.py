@@ -52,9 +52,7 @@ class TestWalkForwardParams:
         with pytest.raises(ValueError, match=match):
             WalkForward(**kwargs)
 
-    @pytest.mark.parametrize(
-        "field", ["n_splits", "max_train_size", "val_size", "gap"]
-    )
+    @pytest.mark.parametrize("field", ["n_splits", "max_train_size", "val_size", "gap"])
     @pytest.mark.parametrize("bad", [True, 2.0, "2"], ids=["bool", "float", "str"])
     def test_non_int_raises(self, field: str, bad: Any):
         with pytest.raises(TypeError, match=f"{field} must be an int"):

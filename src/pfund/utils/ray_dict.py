@@ -1,8 +1,9 @@
 # VIBE-CODED
 from __future__ import annotations
 
-from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
+
+from collections.abc import Iterator
 
 if TYPE_CHECKING:
     from ray.actor import ActorHandle

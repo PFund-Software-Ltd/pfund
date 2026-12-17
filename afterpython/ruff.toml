@@ -10,7 +10,9 @@ src = ["..", "../src"]
 
 line-length = 88
 # content notebooks (marimo examples etc.) are demos, not package code
-extend-exclude = ["../afterpython"]
+# deprecated code kept for reference, not maintained
+# hub notebooks (marimo) are user-facing templates, not package code
+extend-exclude = ["../afterpython", "*_DEPRECATED*", "../src/pfund/hub"]
 target-version = "py313"
 
 [lint]
@@ -24,6 +26,7 @@ select = [
 # ignored rules:
 ignore = [
     "E501",  # line too long
+    "E741",  # ambiguous-variable-name (e.g. l, O, I)
     "N806",  # variable names should be lowercase
     "RUF059",  # unused-unpacked-variable
     "N815",  # mixed-case-variable-in-class-scope

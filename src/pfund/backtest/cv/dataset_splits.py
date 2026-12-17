@@ -253,9 +253,7 @@ class TrainedOn(DataSelection):
     def _validate_intervals(self) -> Self:
         for start, end in self.intervals:
             if start >= end:
-                raise ValueError(
-                    f"interval start ({start}) must be < end ({end})"
-                )
+                raise ValueError(f"interval start ({start}) must be < end ({end})")
         return self
 
     @classmethod

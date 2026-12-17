@@ -249,7 +249,9 @@ class TestErrors:
     def test_null_dates_in_backtest_df(self):
         df = make_df()
         configure(df)
-        null_row = df.head(1).with_columns(pl.lit(None).cast(df.schema["date"]).alias("date"))
+        null_row = df.head(1).with_columns(
+            pl.lit(None).cast(df.schema["date"]).alias("date")
+        )
         with_null = pl.concat([df, null_row])
         with pytest.raises(
             ValueError, match="null dates in the dataframe passed to backtest"

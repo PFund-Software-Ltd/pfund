@@ -1,9 +1,12 @@
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from pfund_blocks.entities.positions.position_update import PositionUpdate
     from pfund_blocks.typing import AccountName, Currency, ProductName
-    from pfund.entities.balances.balance_base import BaseBalance, BalanceUpdate
+
+    from pfund.entities.balances.balance_base import BalanceUpdate, BaseBalance
     from pfund.entities.positions.position_base import BasePosition
 
 

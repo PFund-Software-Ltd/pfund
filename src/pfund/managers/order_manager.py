@@ -1,18 +1,16 @@
 from __future__ import annotations
+
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from pfund_blocks.entities import BaseOrder
     from pfund_blocks.entities.orders.order_base import OrderKey
+    from pfund_blocks.entities.orders.order_update import OrderUpdate
 
 
 import logging
-from dataclasses import dataclass
 from collections import defaultdict
-
-import apscheduler
-
-from pfund_blocks.entities.orders.order_status import OrderStatus
+from dataclasses import dataclass
 
 
 @dataclass

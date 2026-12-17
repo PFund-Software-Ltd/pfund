@@ -265,7 +265,9 @@ class TestErrors:
     def test_null_dates_in_backtest_df(self):
         df = make_df()
         configure(df)
-        null_row = df.head(1).with_columns(pl.lit(None).cast(df.schema["date"]).alias("date"))
+        null_row = df.head(1).with_columns(
+            pl.lit(None).cast(df.schema["date"]).alias("date")
+        )
         with_null = pl.concat([df, null_row])
         with pytest.raises(
             ValueError, match="null dates in the dataframe passed to backtest"
@@ -558,9 +560,7 @@ class TestKernelInputs:
         eq_bool(call.market_fill_at_open, "TTTTTT")
         eq_bool(call.exit_market_fill_at_open, "FFFFFF")
 
-    def test_trailing_stop(
-        self, kernel_inputs: Callable[[], list[KernelInputs]]
-    ):
+    def test_trailing_stop(self, kernel_inputs: Callable[[], list[KernelInputs]]):
         df = make_df()
         configure(df, close_kwargs={"trailing_stop": 0.02})
         Mixin.backtest(df)

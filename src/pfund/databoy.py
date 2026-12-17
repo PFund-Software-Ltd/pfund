@@ -262,7 +262,7 @@ class DataBoy:
             # so the trading df is final) so rows since the last tick aren't lost
             self._component.store.persist_to_datalake()
 
-    def _update_data_store(self, msg: StreamingMessage):
+    def _update_data_store(self, msg: StreamingMessage):  # noqa: F821  # TODO: live trading
         from msgspec import structs
 
         data_store = self.get_data_store(msg.data_category)
@@ -285,7 +285,7 @@ class DataBoy:
 
     def _collect(
         self,
-        msg: StreamingMessage | None = None,
+        msg: StreamingMessage | None = None,  # noqa: F821  # TODO: live trading
         visited: set[ComponentID] | None = None,
     ):
         """

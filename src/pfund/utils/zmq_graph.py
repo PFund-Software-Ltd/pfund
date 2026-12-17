@@ -7,6 +7,8 @@ if TYPE_CHECKING:
 
     from pfund.engines.trade_engine import TradeEngine
 
+import contextlib
+
 
 # FIXME: currently only a draft
 def show_zmq_graph(
@@ -56,7 +58,7 @@ def show_zmq_graph(
             "graphviz is a dev dependency and is not installed; "
             + "install it with `pixi add --feature dev graphviz` "
             + "(also needs the system `dot` binary, e.g. `brew install graphviz`)"
-        )
+        ) from None
     import re
 
     # message-type -> edge color, doubles as the legend
@@ -96,17 +98,17 @@ def show_zmq_graph(
     de_url: str = urls.get("data_engine", "tcp://localhost")
     de_msg_queue = getattr(data_engine, "_msg_queue", None) if data_engine else None
     if de_msg_queue is not None:
-        try:
+        with contextlib.suppress(Exception):
             de_xpub_port = de_msg_queue.get_ports_in_use(de_msg_queue.sender)[0]
-        except Exception:
-            pass
     # NOTE: the PULL from the Ray workers is a separate queue, only created while the data engine runs with Ray feeds
-    de_worker_msg_queue = getattr(data_engine, "_worker_msg_queue", None) if data_engine else None
+    de_worker_msg_queue = (
+        getattr(data_engine, "_worker_msg_queue", None) if data_engine else None
+    )
     if de_worker_msg_queue is not None:
-        try:
-            de_pull_port = de_worker_msg_queue.get_ports_in_use(de_worker_msg_queue.receiver)[0]
-        except Exception:
-            pass
+        with contextlib.suppress(Exception):
+            de_pull_port = de_worker_msg_queue.get_ports_in_use(
+                de_worker_msg_queue.receiver
+            )[0]
     has_data_engine: bool = "data_engine" in ports or de_msg_queue is not None
 
     # signals hierarchy (child -> parent) from the component tree

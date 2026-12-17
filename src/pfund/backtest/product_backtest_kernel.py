@@ -200,7 +200,7 @@ def backtest_loop_kernel(
         sig = signal_arr[i]
         o = open_arr[i]
         h = high_arr[i]
-        l = low_arr[i]  # noqa: E741
+        l = low_arr[i]
 
         # ================================================================
         # STEP 1: Fill pending orders from previous bar

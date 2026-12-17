@@ -37,7 +37,10 @@ def engine() -> TradeEngine:
 
 
 def add_strategy_with(
-    engine: TradeEngine, mocker: MockerFixture, name: str, data_configs: dict[Any, DataConfig]
+    engine: TradeEngine,
+    mocker: MockerFixture,
+    name: str,
+    data_configs: dict[Any, DataConfig],
 ) -> Any:
     strategy = engine.add_strategy(MyStrategy(), "1m", name=name)
     mocker.patch.object(strategy, "get_data_configs", return_value=data_configs)
@@ -47,8 +50,12 @@ def add_strategy_with(
 def test_same_data_with_same_stream_settings_is_one_feed(
     engine: TradeEngine, mocker: MockerFixture
 ):
-    add_strategy_with(engine, mocker, "a", {create_data(): DataConfig(num_stream_workers=2)})
-    add_strategy_with(engine, mocker, "b", {create_data(): DataConfig(num_stream_workers=2)})
+    add_strategy_with(
+        engine, mocker, "a", {create_data(): DataConfig(num_stream_workers=2)}
+    )
+    add_strategy_with(
+        engine, mocker, "b", {create_data(): DataConfig(num_stream_workers=2)}
+    )
 
     data_configs = engine._get_all_data_configs()
 
@@ -59,8 +66,12 @@ def test_same_data_with_same_stream_settings_is_one_feed(
 def test_same_data_with_different_stream_settings_is_rejected(
     engine: TradeEngine, mocker: MockerFixture
 ):
-    add_strategy_with(engine, mocker, "a", {create_data(): DataConfig(num_stream_workers=1)})
-    add_strategy_with(engine, mocker, "b", {create_data(): DataConfig(num_stream_workers=2)})
+    add_strategy_with(
+        engine, mocker, "a", {create_data(): DataConfig(num_stream_workers=1)}
+    )
+    add_strategy_with(
+        engine, mocker, "b", {create_data(): DataConfig(num_stream_workers=2)}
+    )
 
     with pytest.raises(ValueError, match="'a' and 'b' with different stream settings"):
         engine._get_all_data_configs()
@@ -69,12 +80,20 @@ def test_same_data_with_different_stream_settings_is_rejected(
 def test_same_product_from_different_sources_are_different_feeds(
     engine: TradeEngine, mocker: MockerFixture
 ):
-    add_strategy_with(engine, mocker, "a", {create_data("BYBIT"): DataConfig(num_stream_workers=1)})
     add_strategy_with(
-        engine, mocker, "b", {create_data("DATABENTO"): DataConfig(num_stream_workers=2)}
+        engine, mocker, "a", {create_data("BYBIT"): DataConfig(num_stream_workers=1)}
+    )
+    add_strategy_with(
+        engine,
+        mocker,
+        "b",
+        {create_data("DATABENTO"): DataConfig(num_stream_workers=2)},
     )
 
     data_configs = engine._get_all_data_configs()
 
-    assert {cast("BarData", data).source for data in data_configs} == {"BYBIT", "DATABENTO"}
+    assert {cast("BarData", data).source for data in data_configs} == {
+        "BYBIT",
+        "DATABENTO",
+    }
     assert engine._get_all_datas() == set(data_configs)

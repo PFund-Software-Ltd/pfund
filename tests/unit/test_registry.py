@@ -32,7 +32,9 @@ class MismatchedVenue:
 
 
 def _ep(name: str, attr: str = "FakeVenue") -> EntryPoint:
-    return EntryPoint(name=name, value=f"{FAKE_MODULE}:{attr}", group=registry.ENTRY_POINT_GROUP)
+    return EntryPoint(
+        name=name, value=f"{FAKE_MODULE}:{attr}", group=registry.ENTRY_POINT_GROUP
+    )
 
 
 @pytest.fixture
@@ -44,7 +46,11 @@ def install_plugins(mocker: MockerFixture) -> Iterator[Callable[..., None]]:
     mocker.patch.dict(sys.modules, {FAKE_MODULE: module})
 
     def _install(*eps: EntryPoint) -> None:
-        mocker.patch.object(plugins, "entry_points", lambda group: [ep for ep in eps if ep.group == group])
+        mocker.patch.object(
+            plugins,
+            "entry_points",
+            lambda group: [ep for ep in eps if ep.group == group],
+        )
         registry.plugin_registry.cache_clear()
 
     yield _install
@@ -58,7 +64,10 @@ def test_list_venues(install_plugins: Callable[..., None]):
 
 def test_get_venue_unknown(install_plugins: Callable[..., None]):
     install_plugins(_ep("fake"))
-    with pytest.raises(ValueError, match=r"unknown trading venue 'nope', installed trading venues: \['FAKE'\]"):
+    with pytest.raises(
+        ValueError,
+        match=r"unknown trading venue 'nope', installed trading venues: \['FAKE'\]",
+    ):
         registry.get_venue("nope")
 
 

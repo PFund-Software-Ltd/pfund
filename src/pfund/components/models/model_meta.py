@@ -73,8 +73,8 @@ class MetaModel(ABCMeta):
     def _get_required_arg() -> Literal["model"]:
         return "model"
 
-    @classmethod
-    def _assert_required_arg(mcs, cls: type, init_args: list[str]) -> None:
+    @staticmethod
+    def _assert_required_arg(cls: type, init_args: list[str]) -> None:
         required_arg = MetaModel._get_required_arg()
         if required_arg not in init_args or init_args[0] != required_arg:
             raise TypeError(

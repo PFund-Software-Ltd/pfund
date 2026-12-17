@@ -397,7 +397,9 @@ class DataFrameMixin(ComponentBaseMixin):
             children_signals = [
                 (
                     child,
-                    nw.from_native(child.store.get_df(kind="signals", window_size=None)),
+                    nw.from_native(
+                        child.store.get_df(kind="signals", window_size=None)
+                    ),
                 )
                 for child in self.components
             ]

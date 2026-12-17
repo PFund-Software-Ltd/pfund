@@ -25,7 +25,11 @@ if TYPE_CHECKING:
 
 from abc import ABC, abstractmethod
 
+from pfund_blocks.entities.balances.balance_update import BalanceUpdate
 from pfund_blocks.entities.orders.order_base import BaseOrder
+from pfund_blocks.entities.orders.order_update import OrderUpdate
+from pfund_blocks.entities.positions.position_update import PositionUpdate
+from pfund_blocks.entities.trades.trade_update import TradeUpdate
 
 from pfund.components._mixins.component_mixin import ComponentMixin
 from pfund.components.strategies.strategy_meta import MetaStrategy
@@ -295,10 +299,10 @@ class BaseStrategy(ComponentMixin, ABC, metaclass=MetaStrategy):
                 self.on_position(account, self.positions[account_name])
             case OrderUpdate():
                 self._order_manager.on_order_update(update)
-                self.on_order(order.account, order, type_)
+                self.on_order(order.account, order, type_)  # noqa: F821  # TODO: live trading
             case TradeUpdate():
                 self._order_manager.on_trade_update(update)
-                self.on_trade(order.account, trade, type_)
+                self.on_trade(order.account, trade, type_)  # noqa: F821  # TODO: live trading
 
     @override
     def _get_default_signal_cols(self, num_cols: int) -> list[str]:

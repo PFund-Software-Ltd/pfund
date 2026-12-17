@@ -1,7 +1,5 @@
 import click
-
 from pfund_kit.cli.commands.config import auto_detect_editor, open_file_with_editor
-
 
 _engine_name_option = click.option(
     "--engine-name",
@@ -48,7 +46,9 @@ def reset(ctx, engine_name):
         )
         return
 
-    click.echo(f"Resetting {project_name}'s {file_path.name} for engine '{engine_name}'...")
+    click.echo(
+        f"Resetting {project_name}'s {file_path.name} for engine '{engine_name}'..."
+    )
     backup_file = file_path.with_name(f"{file_path.name}.bak")
     shutil.copy(file_path, backup_file)
     click.echo(f"  Backed up the existing file {file_path.name} to {backup_file.name}")

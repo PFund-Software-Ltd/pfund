@@ -62,7 +62,7 @@ class SimulatedVenue(BaseVenue[SimulatedAccount, BaseMarket, VenueConfig]):
         attrs: dict[str, Any] = {
             "metadata": RealVenue.metadata,
             "adapter": RealVenue.adapter,
-            "_RealVenue": RealVenue
+            "_RealVenue": RealVenue,
         }
         # NOTE: Config is declared in BaseVenue but not every venue sets it
         if hasattr(RealVenue, "Config"):
@@ -73,7 +73,7 @@ class SimulatedVenue(BaseVenue[SimulatedAccount, BaseMarket, VenueConfig]):
         self,
         env: Literal[Environment.BACKTEST, Environment.SANDBOX, "BACKTEST", "SANDBOX"],
         engine_feed: PFundEngineFeed,
-        config: VenueConfig | None=None,
+        config: VenueConfig | None = None,
     ):
         cls = self.__class__
         if cls is SimulatedVenue:
@@ -88,7 +88,9 @@ class SimulatedVenue(BaseVenue[SimulatedAccount, BaseMarket, VenueConfig]):
         self._engine_feed = engine_feed  # used to write records to a fake server
 
         # NOTE ***read-only MUST BE TRUE*** to avoid accidentally sending out orders etc.
-        self.__real_venue: BaseVenue = cls._RealVenue(env=Environment.LIVE, read_only=True)
+        self.__real_venue: BaseVenue = cls._RealVenue(
+            env=Environment.LIVE, read_only=True
+        )
 
         # NOTE: env=BACKTEST is expected here, absorb BaseVenue's warning for it
         with warnings.catch_warnings():

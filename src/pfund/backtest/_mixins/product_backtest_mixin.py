@@ -208,9 +208,7 @@ def _normalize_signal_array(signal_series: nw.Series, n: int) -> np.ndarray:
     nearest_idx = np.argmin(diffs, axis=1)
     min_diff = diffs[np.arange(len(vals)), nearest_idx]
     if not np.all(min_diff <= _SIGNAL_ATOL):
-        raise ValueError(
-            "'signal' must only contain 1, -1, 0, 0.1, -0.1, null"
-        )
+        raise ValueError("'signal' must only contain 1, -1, 0, 0.1, -0.1, null")
     out[valid_mask] = _ALLOWED_SIGNALS[nearest_idx]
     return out
 
@@ -270,7 +268,7 @@ def _group_positions(pivot_arrs: list[np.ndarray], n: int) -> dict[tuple, np.nda
     starts = np.flatnonzero(change)
     ends = np.append(starts[1:], n)
     positions: dict[tuple, np.ndarray] = {}
-    for s, e in zip(starts, ends):
+    for s, e in zip(starts, ends, strict=True):
         # normalize numpy scalars to python types so the key matches the
         # registry key built from df.select(*PIVOT_COLS).unique().rows();
         # object-dtype arrays (pandas strings) already yield python objects
@@ -981,7 +979,7 @@ class ProductBacktestMixin:
             )
 
             signal_out[pos] = signal_arr
-            for full_arr, combo_arr in zip(output_arrs, combo_outs):
+            for full_arr, combo_arr in zip(output_arrs, combo_outs, strict=True):
                 full_arr[pos] = combo_arr
 
         # ================================================================
