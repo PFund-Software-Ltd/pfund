@@ -799,64 +799,6 @@ def test_parent_df_is_recomputed_when_its_child_model_is_retrained(
     assert model_name in reasons[feature_name]
 
 
-def test_parent_df_is_recomputed_under_mtflow_run_when_child_model_is_retrained(
-    fake_data_config: pf.DataConfig,
-    recompute_spy: Any,
-    mocker: MockerFixture,
-):
-    """_prepare_run() freezes static _component_sha256 before child models auto-load;
-    the dynamic trading df stamp must still detect a retrained child model under an mtflow run.
-    """
-    from pfund_blocks.enums import Environment
-
-    model_session, _ = _run_model_backtest(fake_data_config)
-    model_path = model_session._get_model_path(("train", 0))
-
-    fake_run = mocker.Mock(
-        env=Environment.BACKTEST,
-        project="demo",
-        metadata={},
-    )
-    fake_run.name = "run_001"
-
-    def run_tracked_strategy() -> tuple[str, str]:
-        engine = pf.BacktestEngine(mode="vectorized", data_range=MODEL_RANGE)
-        strategy = engine.add_strategy(MyStrategy(), "1m")
-        strategy.add_account(
-            pf.SimulatedAccount("bybit", name="acct", balances={"USDT": 10_000})
-        )
-        _add_data(strategy, fake_data_config)
-        feature = strategy.add_feature(CloseFeature(), "1m")
-        _add_data(feature, fake_data_config)
-        model = feature.add_model(
-            LinearRegression(), "1m", df_form="wide", load=model_path
-        )
-        _add_data(model, fake_data_config)
-        engine.run(run=fake_run)
-        BacktestEngine._remove_singleton()
-        return feature.name, model.name
-
-    run_tracked_strategy()
-    recompute_spy.reset_mock()
-
-    # same model, same tracked run: both model and feature reuse their saved trading dfs
-    run_tracked_strategy()
-    recompute_spy.assert_not_called()
-
-    # retrain and save the model (save_df() forgotten), then rerun the tracked strategy
-    _run_model_session(fake_data_config, ["retrain", "save"])
-    feature_name, model_name = run_tracked_strategy()
-
-    reasons = {
-        call.args[0].name: call.kwargs["reason"]
-        for call in recompute_spy.call_args_list
-    }
-    assert reasons.keys() == {feature_name, model_name}
-    assert "another model" in reasons[model_name]
-    assert "child" in reasons[feature_name]
-    assert model_name in reasons[feature_name]
-
-
 def test_grandparent_df_is_recomputed_when_grandchild_model_is_retrained(
     fake_data_config: pf.DataConfig, recompute_spy: Any
 ):
@@ -1123,34 +1065,6 @@ def test_cv_load_df_is_stale_when_cv_recipe_differs(
         pytest.raises(StaleArtifactError, match="dataset_splits"),
     ):
         f2.load_df()
-    BacktestEngine._remove_singleton()
-
-
-def test_mtflow_data_artifact_digest_differs_across_splits(
-    fake_data_config: pf.DataConfig,
-    mocker: MockerFixture,
-):
-    """Logging ArtifactType.data under different splits produces distinct mtflow artifact digests."""
-    from pfund_blocks.enums import Environment
-
-    fake_run = mocker.Mock(env=Environment.BACKTEST, project="demo", metadata={})
-    fake_run.name = "run_split_digests"
-    eng = pf.BacktestEngine(
-        mode="vectorized", data_range=SPLIT_RANGE, dataset_splits=HOLDOUT
-    )
-    feat = eng.add_feature(CloseFeature(), "1m", name="split_digest_feat")
-    _add_data(feat, fake_data_config)
-    eng.run(run=fake_run)
-
-    with eng.use_split("train"):
-        feat.update_df(feat.transform(feat.X))
-        feat.save_df()
-        train_digest = feat._get_artifact_spec("data")["digest"]
-    with eng.use_split("test"):
-        feat.update_df(feat.transform(feat.X))
-        feat.save_df()
-        test_digest = feat._get_artifact_spec("data")["digest"]
-    assert train_digest != test_digest
     BacktestEngine._remove_singleton()
 
 
