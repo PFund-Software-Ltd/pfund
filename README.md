@@ -141,6 +141,7 @@ strategy.add_account(pf.SimulatedAccount(trading_venue))
 strategy.add_data(trading_venue, product)
 engine.run()
 
+# after engine.run(), market data, features, and model signals are prepared and aligned in strategy.X
 backtested_df = strategy.backtest(strategy.X)
 # save backtest results to DuckLake (local data lake) for further analysis
 strategy.update_df(backtested_df)
