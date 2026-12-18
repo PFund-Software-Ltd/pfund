@@ -211,10 +211,9 @@ import pfund as pf
 
 # mix and match components across different data and resolutions:
 # strategy (1m)
-# ├── feature (1m)
 # ├── indicator (1m)          <- TA-Lib indicator as a feature
 # └── model (5m)              <- runs as a parallel ray actor (num_cpus=1)
-#     ├── sub_feature (5m)
+#     ├── feature (5m)
 #     └── sub_model (1h)      <- models can nest other models freely
 trading_venue = "BYBIT"
 btc, eth = "BTC_USDT_PERP", "ETH_USDT_PERP"
@@ -224,9 +223,6 @@ strategy = engine.add_strategy(YourStrategy(), resolution="1m")
 strategy.add_account(pf.Bybit.Account())
 strategy.add_data(trading_venue, btc)
 
-feature = strategy.add_feature(YourFeature(), resolution="1m")
-feature.add_data(trading_venue, btc)
-
 indicator = strategy.add_feature(
     pf.Indicator(talib.SMA, timeperiod=20), resolution="1m"
 )
@@ -235,8 +231,8 @@ indicator.add_data(trading_venue, btc)
 model = strategy.add_model(YourModel(), resolution="5m", num_cpus=1)
 model.add_data(trading_venue, eth)  # can use different data than strategy's
 
-sub_feature = model.add_feature(AnotherFeature(), resolution="5m")
-sub_feature.add_data(trading_venue, eth)
+feature = model.add_feature(YourFeature(), resolution="5m")
+feature.add_data(trading_venue, eth)
 
 sub_model = model.add_model(AnotherModel(), resolution="1h")
 sub_model.add_data(trading_venue, eth)
