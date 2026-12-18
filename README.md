@@ -7,6 +7,8 @@
 ![PyPI - Support Python Versions](https://img.shields.io/pypi/pyversions/pfund)
 [![afterpython](https://afterpython.org/shield.svg)](https://afterpython.org)
 [![View Code Wiki](https://assets.codewiki.google/readme-badge/static.svg)](https://codewiki.google/github.com/pfund-software-ltd/pfund?utm_source=badge&utm_medium=github&utm_campaign=github.com/pfund-software-ltd/pfund)
+
+**[Website](https://pfund.pfund.ai/)** · **[Documentation](https://pfund.pfund.ai/doc/)**
 <!--[![Discussions](https://img.shields.io/badge/Discussions-Let's%20Chat-green)](https://github.com/PFund-Software-Ltd/pfund/discussions)-->
 <!--[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/PFund-Software-Ltd/pfund)-->
 <!-- ![GitHub stars](https://img.shields.io/github/stars/PFund-Software-Ltd/pfund?style=social&cacheSeconds=300) -->
@@ -15,7 +17,7 @@
 
 [alphafund]: https://github.com/PFund-Software-Ltd/alphafund
 [pfeed]: https://github.com/PFund-Software-Ltd/pfeed
-[pytrade.org]: https://pytrade.org
+[pytrade]: https://pytrade.org
 [Hyperliquid]: https://hyperliquid.xyz/
 [polars]: https://pola.rs/
 [pytorch]: https://pytorch.org/
@@ -65,13 +67,12 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
 <summary>Table of Contents</summary>
 
 - [Installation](#installation)
+- [Secure Installation with `uv` \[Recommended\]](#secure-installation-with-uv-recommended)
 - [Quick Start](#quick-start)
-  - [Backtesting](#backtesting)
-  - [Live Trading](#live-trading)
-  - [Parameter Training / Hyperparameter Tuning](#parameter-training--hyperparameter-tuning)
-  - [Building LEGO-Style Strategy and Model](#building-lego-style-strategy-and-model)
-- [PFund Hub](#pfund-hub)
-- [Supported Trading Venues](#supported-trading-venues)
+  - [Vectorized Backtesting (Strategy Prototyping)](#vectorized-backtesting-strategy-prototyping)
+  - [🚧 Live Trading (Work In Progress)](#-live-trading-work-in-progress)
+  - [Model Backtesting](#model-backtesting)
+  - [Building LEGO-Style Components](#building-lego-style-components)
 - [Related Projects](#related-projects)
 - [Disclaimer](#disclaimer)
 
@@ -80,133 +81,170 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
 
 ## Installation
 
-### Using [uv] (Recommended)
+> For more installation options, please refer to the [documentation](https://pfund.pfund.ai/doc/installation/).
+
 ```bash
-uv add pfund
-
-# pick your data sources, e.g. yfinance for Yahoo Finance
-uv add pfeed[yfinance]
-
-# [optional] install pfund-plot for plotting, pick your notebook, e.g. marimo notebook and/or jupyter notebook
-uv add pfund-plot[marimo,jupyter]
-
-# [optional] install mtflow for handling trading ops, e.g. adding monitors, running dashboards, etc.
-uv add mtflow
-
-# update to the latest version:
-uv update pfund
+# install pfund with ray (recommended) and optional extras (sklearn, torch)
+pip install "pfund[bybit,ray,sklearn,torch,ta-lib]"
 ```
 
-### Using Pip
-```bash
-# same as above, you can choose to install "pfund[all]", "pfund[data,ml,fe]", "pfund[data,ml]", "pfund[data]" or "pfund"
-pip install "pfund[all]"
-
-# install the latest version:
-pip install -U pfund
-```
-
-### Checking your installation
-```bash
-$ pfund --version
-```
+## Secure Installation with `uv` [Recommended]
+> [!IMPORTANT]
+> **Supply-Chain Security:** Incidents like the **Trivy–LiteLLM supply-chain attack** show how a compromised PyPI release can harvest API keys and secrets. As a trading framework, `pfund` (and its dependencies) could easily become a high-value target. We recommend installing with [uv] (`>= 0.9.17`) using a dependency cooldown (`--exclude-newer`) to buy time for the community to spot and yank malicious releases (use `--exclude-newer-package` if you need to opt specific packages out):
+> ```bash
+> uv add pfund --exclude-newer "14 days"
+> ```
 
 
 ## Quick Start
-### Backtesting
+### Vectorized Backtesting (Strategy Prototyping)
 ```python
+import polars as pl
 import pfund as pf
 
 
-# NOTE: for more exciting strategies, please visit pfund.ai
 class YourStrategy(pf.Strategy):
-    # triggered by bar/kline data (e.g. 1-minute data)
-    def on_bar(self):
-        # write your trading logic here
+    # NOTE: `X` is a convention in machine learning for input features (market data, features, and model signals)
+    def backtest(self, X: pl.DataFrame) -> pl.DataFrame:
+        sma_fast = X["close"].rolling_mean(10)
+        sma_slow = X["close"].rolling_mean(30)
+        buy_cond = (sma_fast > sma_slow) & (sma_fast.shift(1) <= sma_slow.shift(1))
+        sell_cond = (sma_fast < sma_slow) & (sma_fast.shift(1) >= sma_slow.shift(1))
+        return (
+            # wrapping `X` in pf.BacktestDataFrame is optional — purely for type checking and IDE autocomplete
+            pf.BacktestDataFrame(X)
+            .create_signal(buy_condition=buy_cond, sell_condition=sell_cond)
+            .open_position(
+                order_quantity=1,
+                fill_price="close",
+            )
+            .close_position(
+                take_profit=0.05,  # close at +5% from entry price
+                stop_loss=0.02,  # close at -2% from entry price
+            )
+            .backtest()
+        )
+
+    # (NOT SUPPORTED YET) used for event-driven backtesting and live trading
+    def trade(self, X: pl.DataFrame):
         pass
 
 
-engine = pf.BacktestEngine(mode="fast")
-strategy = engine.add_strategy(YourStrategy(), name="your_strategy")
-strategy.add_data(
-    "IB",
-    "AAPL",
-    "USD",
-    "STK",
-    resolutions=["1d"],
-    backtest={
-        # NOTE: since IB does not provide any historical data for backtesting purpose, use data from 'YAHOO_FINANCE'
-        "data_source": "YAHOO_FINANCE",
-        "start_date": "2024-01-01",
-        "end_date": "2024-02-01",
-    },
+trading_venue, product, resolution = "BYBIT", "BTC_USDT_PERP", "1m"
+engine = pf.BacktestEngine(
+    mode="vectorized",
+    data_range=("2025-01-01", "2025-01-07"),
 )
+strategy = engine.add_strategy(YourStrategy(), resolution=resolution)
+# ignored in vectorized backtesting — only for consistency with event-driven backtesting
+strategy.add_account(pf.SimulatedAccount(trading_venue))
+strategy.add_data(trading_venue, product)
+engine.run()
+
+backtested_df = strategy.backtest(strategy.X)
+# save backtest results to DuckLake (local data lake) for further analysis
+strategy.update_df(backtested_df)
+strategy.save_df()
+```
+
+> [!TIP]
+> Coming from [vectorbt]? `pfund`'s vectorized backtesting is tested for parity against `vectorbt` (see our [parity test suite](tests/parity/test_strategy_backtest_vs_vectorbt.py)) — check out the [migration guide](https://pfund.pfund.ai/doc/migrating-from-vectorbt/).
+
+
+### 🚧 Live Trading (Work In Progress)
+> Just change a few lines of code, from '**BacktestEngine**' to '**TradeEngine**'. BOOM! you can now start live trading.
+```python
+import pfund as pf
+
+# or env=SANDBOX for simulated trading, env=PAPER for paper trading
+engine = pf.TradeEngine(env="LIVE")
+strategy = engine.add_strategy(YourStrategy(), resolution=resolution)
+# reads API key/secret from .env.live (or pass key=..., secret=...)
+strategy.add_account(pf.Bybit.Account())
+strategy.add_data(trading_venue, product)
 engine.run()
 ```
 
 
-### Live Trading
-> Just change one line of code, from '**BacktestEngine**' to '**TradeEngine**'. BOOM! you can now start live trading.
+### Model Backtesting
 ```python
+import torch.nn as nn
 import pfund as pf
+
+
+class YourModel(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.net = nn.Sequential(nn.LazyLinear(64), nn.ReLU(), nn.Linear(64, 1))
+
+    def forward(self, x):
+        return self.net(x)
+
+
+engine = pf.BacktestEngine(
+    mode="vectorized",
+    data_range=("2025-01-01", "2025-01-07"),
+    dataset_splits=721,  # 70% train, 20% val, 10% test
+)
+# accepts raw pytorch / sklearn models directly, or a custom pf.Model subclass
+model = engine.add_model(YourModel(), resolution="1m")
+model.add_data(trading_venue, product)
+engine.run()
+
+with engine.use_split("train"):
+    # pfund prepares the training split for you as model.X (polars DataFrame) — pass it into your own training loop
+    ...
+    model.save()  # saves trained weights
+
+with engine.use_split("test"):
+    pred = model.predict(model.X)
+    model.update_df(pred)
+    model.save_df()
+```
+
+
+### Building LEGO-Style Components
+```python
+import talib
+import pfund as pf
+
+# mix and match components across different data and resolutions:
+# strategy (1m)
+# ├── feature (1m)
+# ├── indicator (1m)          <- TA-Lib indicator as a feature
+# └── model (5m)              <- runs as a parallel ray actor (num_cpus=1)
+#     ├── sub_feature (5m)
+#     └── sub_model (1h)      <- models can nest other models freely
+trading_venue = "BYBIT"
+btc, eth = "BTC_USDT_PERP", "ETH_USDT_PERP"
 
 engine = pf.TradeEngine(env="LIVE")
-strategy = engine.add_strategy(YourStrategy(), name="your_strategy")
-strategy.add_data(
-    "IB",
-    "AAPL",
-    "USD",
-    "STK",
-    resolutions=["1d"],
-    # for convenience, you can keep the kwarg `backtest`, `TradeEngine` will ignore it
-    backtest={
-        # NOTE: since IB does not provide any historical data for backtesting purpose, use data from 'YAHOO_FINANCE'
-        "data_source": "YAHOO_FINANCE",
-        "start_date": "2024-01-01",
-        "end_date": "2024-02-01",
-    },
+strategy = engine.add_strategy(YourStrategy(), resolution="1m")
+strategy.add_account(pf.Bybit.Account())
+strategy.add_data(trading_venue, btc)
+
+feature = strategy.add_feature(YourFeature(), resolution="1m")
+feature.add_data(trading_venue, btc)
+
+indicator = strategy.add_feature(
+    pf.Indicator(talib.SMA, timeperiod=20), resolution="1m"
 )
-engine.run()
-```
+indicator.add_data(trading_venue, btc)
 
-### Parameter Training / Hyperparameter Tuning
-> The correct term should be "Hyperparameter Tuning", but since not all traders are familiar with machine learning, the framework uses a more well-known term "training".
+model = strategy.add_model(YourModel(), resolution="5m", num_cpus=1)
+model.add_data(trading_venue, eth)  # can use different data than strategy's
 
-```python
-import pfund as pf
+sub_feature = model.add_feature(AnotherFeature(), resolution="5m")
+sub_feature.add_data(trading_venue, eth)
 
-engine = pf.TrainEngine()
-strategy = engine.add_strategy(...)
-strategy.add_data(...)
-strategy.add_indicator(...)
-engine.run()
-```
-
-### Building LEGO-Style Strategy and Model
-```python
-import pfund as pf
-
-engine = pf.TradeEngine(env="LIVE")
-strategy = engine.add_strategy(...)
-strategy.add_data(...)
-model = strategy.add_model(...)
-
-model.add_data(...)  # using different data than strategy's
-sub_model = model.add_model(...)  # YES, model can add another model to its use
-# You can keep going:
-# sub_sub_model = sub_model.add_model(...)
+sub_model = model.add_model(AnotherModel(), resolution="1h")
+sub_model.add_data(trading_venue, eth)
 
 engine.run()
 ```
-
-
-## PFund Hub
-Imagine a space where algo-traders can share their trading strategies and machine learning models with one another.
-Strategy and model development could be so much faster since you can build on top of an existing working model.
-
 
 ---
-
+<!--
 ## Supported Trading Venues
 | Trading Venue             | Vectorized Backtesting | Event-Driven Backtesting | Paper Trading | Live Trading |
 | ------------------------- | ---------------------- | ------------------------ | ------------- | ------------ |
@@ -222,11 +260,12 @@ Strategy and model development could be so much faster since you can build on to
 🟡 = in progress \
 🔴 = todo \
 \* = use a **_separate data source_** (e.g. [FirstRate Data]) for backtesting
-
+-->
 
 ## Related Projects
-- [PFeed] — Data engine for algo-trading, helping traders in getting real-time and historical data, and storing them in a local data lake for quantitative research.
-- [PyTrade.org] - A curated list of Python libraries and resources for algorithmic trading.
+- [alphafund] - AI-Powered Personal Hedge Fund. Be Your Own Fund Manager
+- [pfeed] — Data engine for algo-trading, helping traders in getting real-time and historical data, and storing them in a local data lake for quantitative research.
+- [pytrade] - An Educational Hub for Trading with Python. Where Python Trading Begins
 
 
 ## Disclaimer

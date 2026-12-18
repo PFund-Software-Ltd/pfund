@@ -45,6 +45,7 @@ project:
         - file: concepts/resolution.md
         - file: concepts/backtesting.md
     - file: integrations.md
+    - file: migrating-from-vectorbt.md
     - file: commands.md
     - file: config.md
     - file: CONTRIBUTING.md
