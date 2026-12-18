@@ -14,50 +14,39 @@
 <!-- ![PyPI downloads](https://img.shields.io/pypi/dm/pfund?label=downloads&cacheSeconds=86400) -->
 <!-- [![marimo](https://marimo.io/shield.svg)](https://marimo.io) -->
 
-[TradFi]: https://www.techopedia.com/definition/traditional-finance-tradfi
-[CeFi]: https://www.techopedia.com/definition/centralized-finance-cefi
-[DeFi]: https://www.coinbase.com/learn/crypto-basics/what-is-defi
+[alphafund]: https://github.com/PFund-Software-Ltd/alphafund
+[pfeed]: https://github.com/PFund-Software-Ltd/pfeed
 [pytrade.org]: https://pytrade.org
-[dYdX]: https://dydx.exchange
+[Hyperliquid]: https://hyperliquid.xyz/
 [polars]: https://pola.rs/
-[PFund.ai]: https://pfund.ai
-[PFeed]: https://github.com/PFund-Software-Ltd/pfeed
-[Bybit]: https://bybit.com/
 [PyTorch]: https://pytorch.org/
-[Poetry]: https://python-poetry.org
+[DuckDB]: https://duckdb.org/
 [uv]: https://docs.astral.sh/uv/
-[Futu]: https://www.futunn.com
-[FirstRate Data]: https://firstratedata.com
 
-<div align="center">
-  <h2>⚠️ Important Notice</h2>
-  <p><strong>pfund is NOT a cryptocurrency project.</strong></p>
-  <p>
-    pfund has <strong>never issued any coin or token</strong>
-    and has <strong>no plans to issue one</strong>.
-  </p>
-  <p>
-    This project is <strong>not affiliated with PFund (pfund.tech), Pump.Fund (PFUND),
-    or any similarly named crypto, meme coin, token, launchpad, or blockchain project</strong>.
-  </p>
-  <p>
-    <strong>pfund</strong> is an open-source Python algorithmic trading framework
-    for backtesting, paper trading, live trading, and AI-driven trading workflows.
-  </p>
-</div>
+> **⚠️ Important Notice:** `pfund` is **NOT** a cryptocurrency project, has never issued any coin or token, and has no plans to do so. It is not affiliated with PFund (`pfund.tech`), Pump.Fund (`PFUND`), or any similarly named token, meme coin, launchpad, or blockchain project.
 
 ---
-
-> **This library is NOT ready for use, please wait for 0.1.0 release.**
-
 ## Problem
 Machine learning (**AI**) and data engineering (**Big Data**) fields are advancing every year, but everyday traders are **not able to enjoy the benefits** of these improvements, leading to a **widening gap** between retail traders and professional traders.
 
 ## Solution
-A modern algo-trading framework is needed to **bridge the gap** between algo-trading, machine learning and data engineering, empowering retail traders with state-of-the-art machine learning models and data engineering tools so that traders only need to focus on strategy research and the framework takes care of the rest.
+`pfund` bridges the gap between algo-trading, machine learning, and data engineering ― bringing modern tools like [Polars], [PyTorch], and [DuckDB] directly into your trading workflow so you can focus on strategy research while the framework handles the rest.
 
 ---
-PFund (/piː fʌnd/), which stands for "**Personal Fund**", is an **algo-trading framework** designed for using **machine learning** models natively to trade across [TradFi] (Traditional Finance, e.g. **Interactive Brokers**), [CeFi] (Centralized Finance, e.g. Binance) and [DeFi] (Decentralized Finance, e.g. [dYdX]), or in simple terms, **Stocks** and **Cryptos**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pfund-architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset=".github/assets/pfund-architecture-light.svg" />
+  <img alt="pfund — The Algo-Trading Framework for Polars" src=".github/assets/pfund-architecture-dark.svg" width="100%" />
+</picture>
+
+`pfund` (/piː fʌnd/) is a **dataframe-centric** algo-trading framework built around [Polars] with **a DAG-based component architecture ― features, models, and strategies**. It covers the full trading lifecycle, from strategy prototyping and backtesting, through simulated, paper, and live trading, to monitoring, tracking, and tracing.
+
+> [!NOTE]
+> **Current Status & Roadmap**
+> - `pfund` currently supports **vectorized backtesting** (event-driven backtesting and live trading are in progress).
+> - In the near term, **live trading** will focus exclusively on **[Hyperliquid]**.
+> - For **research, backtesting, and simulated trading**, you can use any [data source supported by `pfeed`](https://pfeed.pfund.ai/doc/supported/)
 
 ## Core Features
 - [x] Supports vectorized and event-driven backtesting with different resolutions of data, e.g. tick data, second data and minute data etc.
@@ -70,7 +59,7 @@ PFund (/piː fʌnd/), which stands for "**Personal Fund**", is an **algo-trading
 - [x] Switches from backtesting to live trading by just changing **ONE line of code!!**
 
 > As PFund is for trading only, for all the data workloads, there is a separate library to handle that:\
-[PFeed] - Data pipeline for algo-trading, helping traders in getting real-time and historical data, and storing them in a local data lake for quantitative research.
+[pfeed] - Data pipeline for algo-trading, helping traders in getting real-time and historical data, and storing them in a local data lake for quantitative research.
 
 ---
 
