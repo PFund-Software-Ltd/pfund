@@ -148,7 +148,7 @@ strategy.save_df()
 ```
 
 > [!TIP]
-> Coming from [vectorbt]? `pfund`'s vectorized backtesting is tested for parity against `vectorbt` (see our [parity test suite](tests/parity/test_strategy_backtest_vs_vectorbt.py)) — check out the [migration guide](https://pfund.pfund.ai/doc/migrating-from-vectorbt/).
+> Coming from [vectorbt]? `pfund`'s vectorized backtesting is tested for parity against `vectorbt` (see our [parity test suite](https://github.com/PFund-Software-Ltd/pfund/blob/main/tests/parity/test_strategy_backtest_vs_vectorbt.py)) — check out the [migration guide](https://pfund.pfund.ai/doc/migrating-from-vectorbt/).
 
 
 ### 🚧 Live Trading (Work In Progress)
