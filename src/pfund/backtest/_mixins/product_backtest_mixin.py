@@ -58,11 +58,11 @@ _registry: dict[tuple, dict] = {}
 _latest_key_by_combo: dict[tuple, tuple] = {}
 
 _PATTERN = (
-    "# fixed period — configure each (product, resolution) combo once:\n"
-    "for product, resolution in df.select('product', 'resolution').unique().rows():\n"
+    "# fixed period — configure each (product, resolution) combo once\n"
+    "# (partition_by splits the df in one pass, unlike one filter() per combo):\n"
+    "for df_product in df.partition_by('product', 'resolution'):\n"
     "    (\n"
-    "        df\n"
-    "        .filter(pl.col('product') == product, pl.col('resolution') == resolution)\n"
+    "        df_product\n"
     "        .create_signal(...)\n"
     "        .open_position(...)\n"
     "        .close_position(...)\n"
@@ -94,8 +94,35 @@ def _clear_registry() -> None:
     _latest_key_by_combo.clear()
 
 
+def _get_single_combo(df: nw.DataFrame) -> tuple | None:
+    """The (product, resolution) combo if every row holds the first row's, else None.
+
+    Compares each value to the first one on the native Series: much cheaper
+    than unique() on string columns, and no query plan per call. Nulls count as
+    different, so a df with null pivot values returns None and falls through to
+    the slower unique()-based paths.
+    """
+    if len(df) == 0:
+        return None
+    combo = []
+    for c in PIVOT_COLS:
+        col = df.get_column(c)
+        # null_count is O(1) metadata; with no nulls, == yields no nulls, so
+        # .all() is exact without a costly fill_null
+        if col.null_count() > 0:
+            return None
+        first = col.item(0)
+        if not (col == first).all():
+            return None
+        combo.append(first)
+    return tuple(combo)
+
+
 def _get_current_combo(df: nw.DataFrame) -> tuple:
     """Return the single (product, resolution) combo's values in PIVOT_COLS order."""
+    single_combo = _get_single_combo(df)
+    if single_combo is not None:
+        return single_combo
     combos = df.select(*PIVOT_COLS).unique().rows()
     if len(combos) != 1:
         raise ValueError(
@@ -183,7 +210,7 @@ def _cond_to_bool(cond: IntoSeries | None, n: int, name: str) -> np.ndarray:
         raise ValueError(
             f"'{name}' must be a boolean series, got dtype {nw_series.dtype}"
         )
-    return nw_series.fill_null(False).to_numpy().astype(np.bool_, copy=False)
+    return (~nw_series.is_null() & nw_series).to_numpy().astype(np.bool_, copy=False)
 
 
 def _normalize_signal_array(signal_series: nw.Series, n: int) -> np.ndarray:
@@ -280,6 +307,60 @@ def _group_positions(pivot_arrs: list[np.ndarray], n: int) -> dict[tuple, np.nda
     return positions
 
 
+def _group_combo_positions(df: nw.DataFrame) -> dict[tuple, np.ndarray]:
+    """Map each (product, resolution) combo to its row positions (ascending).
+
+    Grouping runs in the native backend: converting string pivot columns to
+    numpy object arrays costs far more than the backtest itself on large dfs.
+    A single-combo df (the common case) is detected with a cheap equality check.
+    """
+    n = len(df)
+    if n == 0:
+        return {}
+    single_combo = _get_single_combo(df)
+    if single_combo is not None:
+        return {single_combo: np.arange(n)}
+    if df.implementation == nw.Implementation.POLARS:
+        import polars as pl
+
+        # one native aggregation instead of building a sub-df per combo
+        groups = (
+            df.select(*PIVOT_COLS)
+            .to_native()
+            .with_row_index("_row")
+            .group_by(*PIVOT_COLS)
+            .agg(pl.col("_row"))
+        )
+        rows_per_combo = groups.get_column("_row")
+        all_rows = rows_per_combo.explode().to_numpy().astype(np.int64)
+        splits = np.cumsum(rows_per_combo.list.len().to_numpy())[:-1]
+        return dict(
+            zip(
+                groups.select(*PIVOT_COLS).rows(),
+                np.split(all_rows, splits),
+                strict=True,
+            )
+        )
+    indexed_df = df.select(*PIVOT_COLS).with_row_index("_row")
+    return {
+        combo: group.get_column("_row").to_numpy().astype(np.int64, copy=False)
+        for combo, group in indexed_df.group_by(*PIVOT_COLS)
+    }
+
+
+def _grouped_layout(
+    groups: dict[tuple, np.ndarray], *columns: np.ndarray
+) -> tuple[np.ndarray, ...]:
+    """Gather OHLCV into contiguous combo blocks and return the inverse row map first."""
+    import polars as pl
+
+    order = np.concatenate(list(groups.values()))
+    restore = np.empty_like(order)
+    restore[order] = np.arange(len(order))
+    grouped = pl.DataFrame(columns, orient="col")[order]
+    return restore, *(col.to_numpy() for col in grouped)
+
+
 def _series_to_positional_float64(
     input_series: IntoSeries, n: int, name: str
 ) -> np.ndarray:
@@ -311,7 +392,7 @@ def _series_to_positional_float64(
 
 def _scatter_order_inputs(
     open_inputs: dict,
-    seg_rows: np.ndarray,
+    seg_rows: slice | np.ndarray,
     combo_close: np.ndarray,
     order_price_arr: np.ndarray,
     order_quantity_arr: np.ndarray,
@@ -323,7 +404,9 @@ def _scatter_order_inputs(
     covered by no segment stay nan — the kernel skips order placement on nan
     price/quantity (no instruction).
     """
-    num_rows = len(seg_rows)
+    num_rows = (
+        seg_rows.stop - seg_rows.start if isinstance(seg_rows, slice) else len(seg_rows)
+    )
     order_price_input = open_inputs["order_price"]
     # order_price: None → use close prices (market orders); Series → convert
     # positionally with validation
@@ -410,7 +493,9 @@ def _resolve_targets(
     date_arr = date_col.to_numpy()
     target_pos = np.flatnonzero(_data_range_mask(date_arr, start, end))
     target_dates = date_arr[target_pos]
-    if len(np.unique(target_dates)) != len(target_dates):
+    # date column is sorted, so a duplicate always sits next to its twin
+    has_duplicate_dates = bool((target_dates[1:] == target_dates[:-1]).any())
+    if has_duplicate_dates:
         raise ValueError(
             f"{identity}: duplicate dates in the registered rows — backtesting "
             "requires one row per date per product (a single resolution)"
@@ -420,7 +505,15 @@ def _resolve_targets(
     for registered_key, entry in registry.items():
         if key_identity(registered_key) != identity:
             continue
-        if len(target_dates) and np.isin(target_dates, entry["dates"]).any():
+        registered_dates = entry["dates"]
+        if not len(target_dates) or not len(registered_dates):
+            continue
+        # both sorted: look each target date up in the registered dates
+        idx = np.searchsorted(registered_dates, target_dates).clip(
+            max=len(registered_dates) - 1
+        )
+        overlaps_registered = bool((registered_dates[idx] == target_dates).any())
+        if overlaps_registered:
             raise ValueError(
                 f"{identity}: data_range {data_range} overlaps the already-registered "
                 f"{registered_key[0]} — a row can only be registered once"
@@ -780,10 +873,24 @@ class ProductBacktestMixin:
             )
         date_arr = date_col.to_numpy()
 
-        # Group rows by combo once (O(n log n))
-        positions_by_combo = _group_positions(
-            [df.get_column(c).to_numpy() for c in PIVOT_COLS], n
-        )
+        # Group rows by combo once
+        positions_by_combo = _group_combo_positions(df)
+
+        restore = None
+        if (
+            len(positions_by_combo) > 1
+            and df.implementation == nw.Implementation.POLARS
+        ):
+            restore, open_arr, high_arr, low_arr, close_arr, volume_arr = (
+                _grouped_layout(
+                    positions_by_combo,
+                    open_arr,
+                    high_arr,
+                    low_arr,
+                    close_arr,
+                    volume_arr,
+                )
+            )
 
         # Outputs: nan = row not backtested (its combo was never configured)
         signal_out = np.full(n, np.nan)
@@ -835,9 +942,16 @@ class ProductBacktestMixin:
                 raise ValueError(
                     f"{combo} has no rows in the dataframe passed to backtest()"
                 )
-            combo_dates = date_arr[pos]
-            combo_close = close_arr[pos]
             num_rows = len(pos)
+            # pos is ascending and unique, so covering n rows means pos == arange(n):
+            # a slice then gives views instead of copies
+            rows = slice(None) if num_rows == n else pos
+            combo_dates = date_arr[rows]
+            if restore is not None:
+                # Dates stay in original order. Inputs and outputs share a block.
+                start = int(restore[pos[0]])
+                rows = slice(start, start + num_rows)
+            combo_close = close_arr[rows]
             if num_rows > 1 and not (combo_dates[1:] > combo_dates[:-1]).all():
                 if (combo_dates[1:] < combo_dates[:-1]).any():
                     raise ValueError(
@@ -866,19 +980,37 @@ class ProductBacktestMixin:
                     continue
                 # min. safe guard to avoid attaching values to the wrong rows:
                 # every registered date must be present in the combo's rows
-                if not np.isin(reg["dates"], combo_dates).all():
+                reg_dates = reg["dates"]
+                # usual case: the segment is one contiguous block of the combo's
+                # rows, so locate its first date and compare the block at once
+                seg_start = int(np.searchsorted(combo_dates, reg_dates[0]))
+                seg_stop = seg_start + len(reg_dates)
+                is_contiguous_block = seg_stop <= num_rows and np.array_equal(
+                    combo_dates[seg_start:seg_stop], reg_dates
+                )
+                if is_contiguous_block:
+                    # rows for the current time_segment/period
+                    seg_rows = slice(seg_start, seg_stop)
+                    all_dates_present = True
+                else:
+                    seg_rows = np.searchsorted(combo_dates, reg_dates)
+                    # combo_dates is strictly ascending: a date is present iff it
+                    # sits exactly at its searchsorted position
+                    all_dates_present = bool(
+                        (seg_rows < num_rows).all()
+                        and (combo_dates[seg_rows] == reg_dates).all()
+                    )
+                if not all_dates_present:
                     raise ValueError(
                         f"{combo}: registered dates from data_range {key_range} "
                         "are missing from the dataframe passed to backtest()"
                     )
-                # rows for the current time_segment/period
-                seg_rows = np.searchsorted(combo_dates, reg["dates"])
-                segments.append((reg, seg_rows))
+                segments.append((seg_start, reg, seg_rows))
             if not segments:
                 continue
             # segments are non-overlapping date intervals → their row blocks
             # are disjoint; order by first row for the extend-forward rule
-            segments.sort(key=lambda item: item[1][0])
+            segments.sort(key=lambda item: item[0])
 
             # ------------------------------------------------------------
             # Per-bar kernel inputs over the combo's full rows.
@@ -896,7 +1028,7 @@ class ProductBacktestMixin:
             market_fill_at_open_arr = np.zeros(num_rows, dtype=np.bool_)
             exit_market_fill_at_open_arr = np.zeros(num_rows, dtype=np.bool_)
 
-            for seg_idx, (reg, seg_rows) in enumerate(segments):
+            for seg_idx, (seg_start, reg, seg_rows) in enumerate(segments):
                 # instructions: nan outside segments (the kernel skips them)
                 signal_arr[seg_rows] = reg["signal"]
                 _scatter_order_inputs(
@@ -912,9 +1044,8 @@ class ProductBacktestMixin:
                 # extends to the end of the series). A position never survives
                 # onto uncovered rows now (close-on-exit), so this only matters
                 # across CONTIGUOUS segments — the gap portion is inert
-                seg_start = int(seg_rows[0])
                 seg_end = (
-                    int(segments[seg_idx + 1][1][0])
+                    segments[seg_idx + 1][0]
                     if seg_idx + 1 < len(segments)
                     else num_rows
                 )
@@ -955,15 +1086,15 @@ class ProductBacktestMixin:
             # contiguous covered bars. To hold across a gap, register those
             # rows (a nan signal = hold while in the universe).
             in_universe = np.zeros(num_rows, dtype=np.bool_)
-            for _reg, seg_rows in segments:
+            for _, _reg, seg_rows in segments:
                 in_universe[seg_rows] = True
 
             combo_outs = backtest_loop_kernel(
-                open_arr[pos],
-                high_arr[pos],
-                low_arr[pos],
+                open_arr[rows],
+                high_arr[rows],
+                low_arr[rows],
                 combo_close,
-                volume_arr[pos],
+                volume_arr[rows],
                 signal_arr,
                 in_universe,
                 order_price_arr,
@@ -978,13 +1109,21 @@ class ProductBacktestMixin:
                 num_rows,
             )
 
-            signal_out[pos] = signal_arr
+            signal_out[rows] = signal_arr
             for full_arr, combo_arr in zip(output_arrs, combo_outs, strict=True):
-                full_arr[pos] = combo_arr
+                full_arr[rows] = combo_arr
 
         # ================================================================
         # Assign output arrays back to dataframe columns
         # ================================================================
+        if restore is not None:
+            # Release grouped inputs before allocating the reordered output columns.
+            del open_arr, high_arr, low_arr, close_arr, volume_arr, combo_close
+            outputs = dict(zip(OUTPUT_COLS, (signal_out, *output_arrs), strict=True))
+            return self.with_columns(
+                native_backend.DataFrame(outputs)[restore].get_columns()
+            )
+
         def _make_series(name: str, values: np.ndarray) -> nw.Series:
             return nw.new_series(name, values, nw.Float64, backend=native_backend)
 

@@ -253,6 +253,38 @@ class PortfolioBacktestMixin:
             )
         date_arr = date_col.to_numpy()
 
+        # REVIEW: speed-up lessons from product_backtest_mixin (product backtest
+        # went from 10x slower to 0.65-0.94x vectorbt at 1M bars, and from 2.9x
+        # to ~1.05x at 100 products x 10k), not applied here yet:
+        # - .to_numpy() on the string 'product' column builds one Python object
+        #   per row (~60 ms per 1M-row column) and lexsort over objects is slow;
+        #   group natively instead, see _group_combo_positions: single-product
+        #   fast path via _get_single_combo, else one native polars
+        #   group_by().agg(row index) (~8 ms vs ~20 ms for narwhals group_by
+        #   iteration at 100 products), narwhals iteration only as fallback.
+        # - keep row indices int64 (np.intp): uint32 indices (polars' default
+        #   row index) make numpy fancy indexing ~2x slower.
+        # - same idea for the 'resolution' unique() check below and the
+        #   unique() in _get_registry_key: "null_count() == 0 and every value ==
+        #   the first" is far cheaper than unique() on strings. Avoid
+        #   fill_null() on booleans: it costs ~40 us per call even on 10k rows.
+        # - np.unique/np.isin on 1M datetimes hash or sort (~300 ms each); the
+        #   dates are sorted, so use neighbour comparisons / searchsorted plus
+        #   one block comparison (see the contiguous-block fast path in
+        #   ProductBacktestMixin.backtest), e.g. the union_dates np.unique and
+        #   the registered-dates np.isin check below.
+        # - when one product covers every row, index with slice(None) (views)
+        #   instead of [pos] (copies).
+        # - per-product gathers/scatters ([pos]) on date-interleaved rows are
+        #   strided (cache-unfriendly): here price_mat[t_idx, j] = close_arr[pos]
+        #   and the 9 output scatters per product below. Reorder once into
+        #   product-grouped order with one polars gather and map back once (see
+        #   _grouped_layout), instead of per-product numpy indexing.
+        # - with many products, fixed cost per call dominates: every small
+        #   polars/narwhals call costs ~20-100 us whatever the row count, so
+        #   count the calls each create_weight() makes; _PATTERN's
+        #   filter(product == ...) per product scans the whole df each time,
+        #   partition_by('product') splits it in one pass.
         # Group rows by product once (O(n log n))
         positions_by_product = _group_positions(
             [df.get_column("product").to_numpy()], n
