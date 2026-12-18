@@ -159,6 +159,7 @@ import pfund as pf
 
 # or env=SANDBOX for simulated trading, env=PAPER for paper trading
 engine = pf.TradeEngine(env="LIVE")
+# pass num_cpus=... (e.g. num_cpus=1) to run the strategy as a Ray actor in PARALLEL!
 strategy = engine.add_strategy(YourStrategy(), resolution=resolution)
 # reads API key/secret from .env.live (or pass key=..., secret=...)
 strategy.add_account(pf.Bybit.Account())
