@@ -1,11 +1,10 @@
 # `pfund`: The Algo-Trading Framework for Polars
 
-
 [![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?logo=discord&logoColor=white)](https://discord.gg/vqpS94tpdp)
 [![X](https://img.shields.io/twitter/follow/pfund_ai?style=social)](https://x.com/intent/follow?screen_name=pfund_ai)
 [![Downloads](https://static.pepy.tech/badge/pfund/month)](https://pepy.tech/project/pfund)
-[![PyPI](https://img.shields.io/pypi/v/pfund.svg?cacheSeconds=300)](https://pypi.org/project/pfund)
-![PyPI - Support Python Versions](https://img.shields.io/pypi/pyversions/pfund?cacheSeconds=300)
+[![PyPI](https://img.shields.io/pypi/v/pfund.svg)](https://pypi.org/project/pfund)
+![PyPI - Support Python Versions](https://img.shields.io/pypi/pyversions/pfund)
 [![afterpython](https://afterpython.org/shield.svg)](https://afterpython.org)
 [![View Code Wiki](https://assets.codewiki.google/readme-badge/static.svg)](https://codewiki.google/github.com/pfund-software-ltd/pfund?utm_source=badge&utm_medium=github&utm_campaign=github.com/pfund-software-ltd/pfund)
 <!--[![Discussions](https://img.shields.io/badge/Discussions-Let's%20Chat-green)](https://github.com/PFund-Software-Ltd/pfund/discussions)-->
@@ -19,8 +18,12 @@
 [pytrade.org]: https://pytrade.org
 [Hyperliquid]: https://hyperliquid.xyz/
 [polars]: https://pola.rs/
-[PyTorch]: https://pytorch.org/
-[DuckDB]: https://duckdb.org/
+[pytorch]: https://pytorch.org/
+[sklearn]: https://scikit-learn.org/
+[duckdb]: https://duckdb.org/
+[numba]: https://numba.pydata.org/
+[ray]: https://www.ray.io/
+[vectorbt]: https://github.com/polakowo/vectorbt
 [uv]: https://docs.astral.sh/uv/
 
 > **⚠️ Important Notice:** `pfund` is **NOT** a cryptocurrency project, has never issued any coin or token, and has no plans to do so. It is not affiliated with PFund (`pfund.tech`), Pump.Fund (`PFUND`), or any similarly named token, meme coin, launchpad, or blockchain project.
@@ -30,7 +33,7 @@
 Machine learning (**AI**) and data engineering (**Big Data**) fields are advancing every year, but everyday traders are **not able to enjoy the benefits** of these improvements, leading to a **widening gap** between retail traders and professional traders.
 
 ## Solution
-`pfund` bridges the gap between algo-trading, machine learning, and data engineering ― bringing modern tools like [Polars], [PyTorch], and [DuckDB] directly into your trading workflow so you can focus on strategy research while the framework handles the rest.
+`pfund` bridges the gap between algo-trading, machine learning, and data engineering ― bringing modern tools like [polars], [pytorch], and [duckdb] directly into your trading workflow so you can focus on strategy research while the framework handles the rest.
 
 ---
 
@@ -40,7 +43,7 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
   <img alt="pfund — The Algo-Trading Framework for Polars" src=".github/assets/pfund-architecture-dark.svg" width="100%" />
 </picture>
 
-`pfund` (/piː fʌnd/) is a **dataframe-centric** algo-trading framework built around [Polars] with **a DAG-based component architecture ― features, models, and strategies**. It covers the full trading lifecycle, from strategy prototyping and backtesting, through simulated, paper, and live trading, to monitoring, tracking, and tracing.
+`pfund` (/piː fʌnd/) is a **dataframe-centric** algo-trading framework built around [polars] with **a DAG-based component architecture ― features, models, and strategies**. It covers the full trading lifecycle, from strategy prototyping and backtesting, through simulated, paper, and live trading, to monitoring, tracking, and tracing.
 
 > [!NOTE]
 > **Current Status & Roadmap**
@@ -49,17 +52,12 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
 > - For **research, backtesting, and simulated trading**, you can use any [data source supported by `pfeed`](https://pfeed.pfund.ai/doc/supported/)
 
 ## Core Features
-- [x] Supports vectorized and event-driven backtesting with different resolutions of data, e.g. tick data, second data and minute data etc.
-- [x] Dataframe-centric trading workflow
-- [x] Supports machine learning models, features, technical analysis indicators
-- [x] Trains machine learning models using your favorite frameworks, i.e. PFund is **ML-framework agnostic**
-- [x] Offers **LEGO-style** strategy and model building, allowing strategies to add other strategies, models to add other models
-- [x] Streamlines the algo-trading flow, from vectorized backtesting for strategy prototyping and event-driven backtesting for strategy development, to live trading for strategy deployment
-- [x] Enables parallel data processing, e.g. Interactive Brokers and Binance each have their own process for receiving data feeds
-- [x] Switches from backtesting to live trading by just changing **ONE line of code!!**
-
-> As PFund is for trading only, for all the data workloads, there is a separate library to handle that:\
-[pfeed] - Data pipeline for algo-trading, helping traders in getting real-time and historical data, and storing them in a local data lake for quantitative research.
+- [x] ⚡ **_FAST_ Vectorized Backtesting at [vectorbt] Speed** ― [numba]-accelerated
+- [x] **Dataframe-Centric Workflow** ― Work directly with [polars] DataFrames to build components
+- [x] **Deep Learning Native** ― First-class support for [pytorch] and [sklearn]
+- [x] **Escape the GIL** ― Turn any component into a parallel [ray] actor by adding a single `num_cpus` parameter
+- [x] **LEGO-Style Components** ― Mix and match features, models, and strategies freely
+- [x] **End-to-End Trading Lifecycle** ― Go from prototyping and backtesting to simulated, paper, and live trading with the same components
 
 ---
 
