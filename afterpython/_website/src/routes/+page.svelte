@@ -99,6 +99,20 @@
 			{/if}
 		</div>
 
+		<!-- architecture diagram from afterpython/static/, switches with the site's theme like Logo.svelte -->
+		<div class="w-full max-w-4xl">
+			<img
+				src={asset('pfund-architecture-light.svg')}
+				alt="pfund architecture"
+				class="w-full dark:hidden"
+			/>
+			<img
+				src={asset('pfund-architecture-dark.svg')}
+				alt="pfund architecture"
+				class="hidden w-full dark:block"
+			/>
+		</div>
+
 		{#if data.readme_py}
 			<iframe
 				src={resolve('readme_py/readme_py.html')}

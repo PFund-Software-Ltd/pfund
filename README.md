@@ -41,9 +41,9 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
 ---
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/.github/assets/pfund-architecture-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/.github/assets/pfund-architecture-light.svg" />
-  <img alt="pfund — The Algo-Trading Framework for Polars" src="https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/.github/assets/pfund-architecture-dark.svg" width="100%" />
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/afterpython/static/pfund-architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/afterpython/static/pfund-architecture-light.svg" />
+  <img alt="pfund — The Algo-Trading Framework for Polars" src="https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/afterpython/static/pfund-architecture-dark.svg" width="100%" />
 </picture>
 
 `pfund` (/piː fʌnd/) is a **dataframe-centric** algo-trading framework built around [polars] with **a DAG-based component architecture ― features, models, and strategies**. It covers the full trading lifecycle, from strategy prototyping and backtesting, through simulated, paper, and live trading, to monitoring, tracking, and tracing.
