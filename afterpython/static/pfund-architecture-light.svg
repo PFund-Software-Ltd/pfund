@@ -78,10 +78,10 @@
       }
       .flow-line-left {
         stroke-dasharray: 4 3;
-        animation: dashFlow 0.055s linear infinite;
+        animation: dashFlow 0.005s linear infinite;
       }
       .pulse-down { animation: travelDown 1.6s ease-in-out infinite 0.9s; }
-      .pulse-left { animation: travelLeft 0.11s cubic-bezier(0.2, 0.8, 0.2, 1) infinite; }
+      .pulse-left { animation: travelLeft 0.01s cubic-bezier(0.2, 0.8, 0.2, 1) infinite; }
       .pulse-left-2 { animation: travelLeft 1.6s ease-in-out infinite 0.5s; }
       .pulse-up { animation: travelUp 2.0s ease-in-out infinite 1.1s; }
       @keyframes travelUp {
@@ -111,7 +111,7 @@
       }
       .backtest-loop {
         stroke-dasharray: 48 174;
-        animation: borderRace 0.11s linear infinite;
+        animation: borderRace 0.01s linear infinite;
       }
       @keyframes borderRace {
         to { stroke-dashoffset: -222; }
