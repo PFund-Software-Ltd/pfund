@@ -9027,7 +9027,7 @@ packages:
   - pfund-kit>=0.1.27
   - pfeed>=0.0.27
   - apscheduler>=3.11.3
-  - numba>=0.68.1
+  - numba>=0.68.1 ; sys_platform != 'emscripten'
   - pfeed[ray]>=0.0.27 ; python_full_version < '3.15' and extra == 'ray'
   - ta-lib>=0.8.4 ; extra == 'ta-lib'
   - joblib>=1.6.0 ; extra == 'sklearn'
