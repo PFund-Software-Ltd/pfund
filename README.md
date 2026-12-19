@@ -19,7 +19,6 @@
 [pfeed]: https://github.com/PFund-Software-Ltd/pfeed
 [pytrade]: https://pytrade.org
 [Hyperliquid]: https://hyperliquid.xyz/
-[Interactive Brokers]: https://www.interactivebrokers.com/
 [polars]: https://pola.rs/
 [pytorch]: https://pytorch.org/
 [sklearn]: https://scikit-learn.org/
@@ -51,7 +50,7 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
 > [!NOTE]
 > **Current Status & Roadmap**
 > - `pfund` currently supports **vectorized backtesting** (event-driven backtesting and live trading are in progress).
-> - **Live trading** will launch on **[Hyperliquid]** first, with **[Interactive Brokers]** next.
+> - In the near term, **live trading** will only support **[Hyperliquid]**.
 > - For **research, backtesting, and simulated trading**, you can use any [data source supported by `pfeed`](https://pfeed.pfund.ai/doc/supported/)
 
 ## Core Features
