@@ -34,7 +34,7 @@ SANS = "Helvetica Neue, Helvetica, Arial, sans-serif"
 MONO = "Menlo, monospace"
 # content type -> title, same as the website's listing titles
 CONTENT_TYPES = {"blog": "Blog", "tutorial": "Tutorials", "example": "Examples", "guide": "Guides"}
-TAGLINES = ["ML-Powered Algo-Trading Framework", "Code Once, Trade Anything, Anywhere"]
+TAGLINES = ["The Algo-Trading Framework for Polars"]
 
 
 def prices(n=26):

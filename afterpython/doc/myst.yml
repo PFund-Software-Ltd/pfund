@@ -17,7 +17,7 @@ project:
     url: 'https://pfund.ai'
   copyright: © pfund 2026. All rights reserved.
   title: ''
-  description: An ML-Powered Algo-Trading Framework for Stocks, Futures, Crypto and Anything Tradable. Supports Vectorized and Event-Driven Backtesting, Paper and Live Trading
+  description: The Algo-Trading Framework for Polars
   keywords:
   - algo-trading
   - algorithmic-trading
