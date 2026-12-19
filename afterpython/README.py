@@ -207,28 +207,35 @@ def _(mo):
 @app.cell
 def _(pf, pl):
     class YourStrategy(pf.Strategy):
-        # NOTE: `X` is a convention in machine learning for input features (market data, features, and model signals)
+        # X: input features (market data, features, signals)
         def backtest(self, X: pl.DataFrame) -> pl.DataFrame:
             sma_fast = X["close"].rolling_mean(10)
             sma_slow = X["close"].rolling_mean(30)
-            buy_cond = (sma_fast > sma_slow) & (sma_fast.shift(1) <= sma_slow.shift(1))
-            sell_cond = (sma_fast < sma_slow) & (sma_fast.shift(1) >= sma_slow.shift(1))
+            buy_cond = (sma_fast > sma_slow) & (
+                sma_fast.shift(1) <= sma_slow.shift(1)
+            )
+            sell_cond = (sma_fast < sma_slow) & (
+                sma_fast.shift(1) >= sma_slow.shift(1)
+            )
             return (
-                # wrapping `X` in pf.BacktestDataFrame is optional — purely for type checking and IDE autocomplete
+                # pf.BacktestDataFrame is optional (type hints)
                 pf.BacktestDataFrame(X)
-                .create_signal(buy_condition=buy_cond, sell_condition=sell_cond)
+                .create_signal(
+                    buy_condition=buy_cond,
+                    sell_condition=sell_cond,
+                )
                 .open_position(
                     order_quantity=1,
                     fill_price="close",
                 )
                 .close_position(
-                    take_profit=0.05,  # close at +5% from entry price
-                    stop_loss=0.02,  # close at -2% from entry price
+                    take_profit=0.05,  # +5% from entry price
+                    stop_loss=0.02,  # -2% from entry price
                 )
                 .backtest()
             )
 
-        # (NOT SUPPORTED YET) used for event-driven backtesting and live trading
+        # (NOT SUPPORTED YET) event-driven / live trading
         def trade(self, X: pl.DataFrame):
             pass
 
@@ -237,16 +244,21 @@ def _(pf, pl):
 
 @app.cell
 def _(YourStrategy, pe, pf):
-    trading_venue, product, resolution = "BYBIT", "BTC_USDT_PERP", "1m"
+    venue, product, resolution = "BYBIT", "BTC_USDT_PERP", "1m"
     engine = pf.BacktestEngine(
         mode="vectorized",
         data_range=("2026-01-01", "2026-01-01"),
     )
-    strategy = engine.add_strategy(YourStrategy(), resolution=resolution)
-    # ignored in vectorized backtesting — only for consistency with event-driven backtesting
-    strategy.add_account(pf.SimulatedAccount(trading_venue))
-    # missing data is downloaded from Bybit automatically and stored as parquet files
-    strategy.add_data(trading_venue, product, config=pf.DataConfig(io=pe.ParquetIO()))
+    strategy = engine.add_strategy(
+        YourStrategy(), resolution=resolution
+    )
+    # ignored in vectorized backtesting, kept for consistency
+    # with event-driven backtesting
+    strategy.add_account(pf.SimulatedAccount(venue))
+    # missing data is auto-downloaded, stored as parquet
+    strategy.add_data(
+        venue, product, config=pf.DataConfig(io=pe.ParquetIO())
+    )
     engine.run()
     return (strategy,)
 
