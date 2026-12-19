@@ -2446,7 +2446,7 @@ version = "0.0.26"
 source = { editable = "." }
 dependencies = [
     { name = "apscheduler" },
-    { name = "numba" },
+    { name = "numba", marker = "sys_platform != 'emscripten'" },
     { name = "pfeed" },
     { name = "pfund-blocks" },
     { name = "pfund-kit" },
@@ -2480,7 +2480,7 @@ dev = [
 requires-dist = [
     { name = "apscheduler", specifier = ">=3.11.3" },
     { name = "joblib", marker = "extra == 'sklearn'", specifier = ">=1.6.0" },
-    { name = "numba", specifier = ">=0.68.1" },
+    { name = "numba", marker = "sys_platform != 'emscripten'", specifier = ">=0.68.1" },
     { name = "pfeed", specifier = ">=0.0.27" },
     { name = "pfeed", extras = ["ray"], marker = "python_full_version < '3.15' and extra == 'ray'", specifier = ">=0.0.27" },
     { name = "pfund-blocks", specifier = ">=0.0.8" },
