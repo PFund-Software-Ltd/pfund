@@ -1,6 +1,6 @@
 [project]
 name = "pfund"
-version = "0.0.26"
+version = "0.0.27"
 description = "The Algo-Trading Framework for Polars"
 license = "Apache-2.0"
 authors = [

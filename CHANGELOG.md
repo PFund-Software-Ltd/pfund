@@ -1,3 +1,33 @@
+## [0.0.27](https://github.com/PFund-Software-Ltd/pfund/compare/v0.0.26...v0.0.27) - 2026-12-19
+
+### 🐛 Bug Fixes
+
+- *(docs)* Use absolute URLs for README architecture diagram
+- *(docs)* Use absolute URL for parity test link in README
+
+### 📚 Documentation
+
+- Update README
+- Update README
+- Update README
+- Update README
+- Add Interactive Brokers to the live trading roadmap
+
+### ⚡ Performance
+
+- *(backtest)* [MAJOR] vectorized product backtest up to 10x faster, on par with vectorbt
+
+### ⚙️ Miscellaneous Tasks
+
+- *(deploy)* Install all extras so pdoc can import optional components
+
+### 💼 Other
+
+- *(docs)* Rework README with architecture diagram
+- *(docs)* Rework README core features and architecture diagram
+- Skip numba on emscripten
+- Bump uv_build to 0.14 and sync uv.lock with the numba marker
+
 ## [0.0.26](https://github.com/PFund-Software-Ltd/pfund/compare/v0.0.25...v0.0.26) - 2026-12-17
 
 ### 🚀 Features
