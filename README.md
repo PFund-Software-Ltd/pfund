@@ -19,6 +19,7 @@
 [pfeed]: https://github.com/PFund-Software-Ltd/pfeed
 [pytrade]: https://pytrade.org
 [Hyperliquid]: https://hyperliquid.xyz/
+[Interactive Brokers]: https://www.interactivebrokers.com/
 [polars]: https://pola.rs/
 [pytorch]: https://pytorch.org/
 [sklearn]: https://scikit-learn.org/
@@ -45,13 +46,13 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
   <img alt="pfund — The Algo-Trading Framework for Polars" src="https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/afterpython/static/pfund-architecture-dark.svg" width="100%" />
 </picture>
 
-`pfund` (/piː fʌnd/) is a **dataframe-centric** algo-trading framework built around [polars] with **a DAG-based component architecture ― features, models, and strategies**. It covers the full trading lifecycle, from strategy prototyping and backtesting, through simulated, paper, and live trading, to monitoring, tracking, and tracing.
+`pfund` (/piː fʌnd/) is a **dataframe-centric** algo-trading framework built around [polars] with **a DAG-based component architecture ― features, models, and strategies**. It covers the full trading lifecycle, from strategy prototyping and backtesting, through sandbox, paper, and live trading, to monitoring, tracking, and tracing.
 
 > [!NOTE]
 > **Current Status & Roadmap**
 > - `pfund` currently supports **vectorized backtesting** (event-driven backtesting and live trading are in progress).
-> - In the near term, **live trading** will only support **[Hyperliquid]**.
-> - For **research, backtesting, and simulated trading**, you can use any [data source supported by `pfeed`](https://pfeed.pfund.ai/doc/supported/)
+> - In the near term, **live trading** will focus on **[Hyperliquid]** and **[Interactive Brokers]**.
+> - For **research, backtesting, and sandbox trading**, you can use any [data source supported by `pfeed`](https://pfeed.pfund.ai/doc/supported/)
 
 ## Core Features
 - [x] ⚡ **_FAST_ Vectorized Backtesting at [vectorbt] Speed** ― [numba]-accelerated
@@ -59,7 +60,7 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
 - [x] **Deep Learning Native** ― First-class support for [pytorch] and [sklearn]
 - [x] **Escape the GIL** ― Turn any component into a parallel [ray] actor by adding a single `num_cpus` parameter
 - [x] **LEGO-Style Components** ― Mix and match features, models, and strategies freely
-- [x] **End-to-End Trading Lifecycle** ― Go from prototyping and backtesting to simulated, paper, and live trading with the same components
+- [x] **End-to-End Trading Lifecycle** ― Go from prototyping and backtesting to sandbox, paper, and live trading with the same components
 
 ---
 
@@ -157,7 +158,7 @@ strategy.save_df()
 ```python
 import pfund as pf
 
-# or env=SANDBOX for simulated trading, env=PAPER for paper trading
+# or env=SANDBOX for sandbox trading, env=PAPER for paper trading
 engine = pf.TradeEngine(env="LIVE")
 # pass num_cpus=... (e.g. num_cpus=1) to run the strategy as a Ray actor in PARALLEL!
 strategy = engine.add_strategy(YourStrategy(), resolution=resolution)
