@@ -63,6 +63,7 @@ torch = [
 #   pip install "pfund[bybit]"  # official, installs `pfund-bybit`
 #   pip install pfund-xxx       # 3rd party, not maintained or verified by pfund
 # hyperliquid = ["pfund-hyperliquid[data]>=0.0.1"]
+# ibkr = ["pfund-ibkr[data]>=0.0.1"]
 bybit = ["pfund-bybit[data]>=0.0.5"]
 
 [dependency-groups]

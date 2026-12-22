@@ -19,23 +19,22 @@ project:
   title: Guide
   description: The Algo-Trading Framework for Polars
   keywords:
+  - polars
   - algo-trading
   - algorithmic-trading
   - quant
+  - quantitative-research
   - quantitative-finance
   - trading
   - backtesting
-  - event-driven
-  - live-trading
-  - paper-trading
+  - dataframe
   - machine-learning
   - stocks
   - futures
-  - options
   - crypto
-  - defi
   thumbnail: ../static/thumbnail.png
-  toc: []
+  toc:
+  - file: index.md
 site:
   template: book-theme
   # options:

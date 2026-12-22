@@ -1,0 +1,360 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 380" width="860" height="380" role="img" aria-label="Animated walkthrough of pfund vectorized backtesting: Stage 1 vectorized signal generation followed by Stage 2 Numba bar-by-bar loop">
+  <defs>
+    <style>
+      .title { font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-weight: 700; font-size: 15px; fill: #F0F2F4; }
+      .subtitle { font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-weight: 400; font-size: 12px; fill: #9A9FA8; }
+      .th { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: 12px; fill: #9A9FA8; }
+      .td { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 500; font-size: 12.5px; fill: #D4D7DD; }
+      .td-muted { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 500; font-size: 12px; fill: #6E7685; }
+      .td-buy { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 12.5px; fill: #4CC38A; }
+      .td-sl { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 12.5px; fill: #F87171; }
+      .td-action { font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-weight: 500; font-size: 12px; fill: #D4D7DD; }
+      .pill-text { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: 11px; }
+      .caption-badge { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 700; font-size: 11px; }
+      .caption-text { font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-weight: 500; font-size: 12.5px; fill: #E6E9EF; }
+
+      /* Stage indicator pills (14s loop) */
+      .pill-1-bg { animation: pill1Bg 14s linear infinite; }
+      .pill-1-txt { animation: pill1Txt 14s linear infinite; }
+      .pill-2-bg { animation: pill2Bg 14s linear infinite; }
+      .pill-2-txt { animation: pill2Txt 14s linear infinite; }
+
+      @keyframes pill1Bg {
+        0%, 16% { fill: rgba(56, 189, 248, 0.16); stroke: #38BDF8; }
+        17%, 99% { fill: #161A23; stroke: #2B303B; }
+        100% { fill: rgba(56, 189, 248, 0.16); stroke: #38BDF8; }
+      }
+      @keyframes pill1Txt {
+        0%, 16% { fill: #38BDF8; }
+        17%, 99% { fill: #6E7685; }
+        100% { fill: #38BDF8; }
+      }
+      @keyframes pill2Bg {
+        0%, 16% { fill: #161A23; stroke: #2B303B; }
+        17%, 99% { fill: rgba(76, 195, 138, 0.15); stroke: #4CC38A; }
+        100% { fill: #161A23; stroke: #2B303B; }
+      }
+      @keyframes pill2Txt {
+        0%, 16% { fill: #6E7685; }
+        17%, 99% { fill: #4CC38A; }
+        100% { fill: #6E7685; }
+      }
+
+      /* Stage 1: Whole signal column highlight */
+      .stage1-col {
+        animation: stage1Col 14s ease-in-out infinite;
+      }
+      @keyframes stage1Col {
+        0% { opacity: 0; }
+        2%, 15% { opacity: 1; }
+        17%, 100% { opacity: 0; }
+      }
+
+      /* Subtle row highlight following the active bar */
+      .row-hl-0 { animation: rowHl0 14s linear infinite; }
+      .row-hl-1 { animation: rowHl1 14s linear infinite; }
+      .row-hl-2 { animation: rowHl2 14s linear infinite; }
+      .row-hl-3 { animation: rowHl3 14s linear infinite; }
+
+      @keyframes rowHl0 {
+        0%, 16% { opacity: 0; }
+        18%, 30% { opacity: 1; }
+        32%, 100% { opacity: 0; }
+      }
+      @keyframes rowHl1 {
+        0%, 30% { opacity: 0; }
+        32%, 57% { opacity: 1; }
+        59%, 100% { opacity: 0; }
+      }
+      @keyframes rowHl2 {
+        0%, 57% { opacity: 0; }
+        59%, 71% { opacity: 1; }
+        73%, 100% { opacity: 0; }
+      }
+      @keyframes rowHl3 {
+        0%, 71% { opacity: 0; }
+        73%, 98% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+
+      /* Stage 2: Excel-style cell cursor (84x45) gliding across cells */
+      .excel-cursor {
+        animation: excelMove 14s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      .excel-box {
+        animation: excelColor 14s linear infinite;
+      }
+      .excel-handle {
+        animation: excelHandleColor 14s linear infinite;
+      }
+
+      @keyframes excelMove {
+        0%, 16% { opacity: 0; transform: translate(416px, 106px); }
+        18%, 29% { opacity: 1; transform: translate(416px, 106px); } /* Row 0, signal */
+        32%, 43% { opacity: 1; transform: translate(80px, 151px); }  /* Row 1, open */
+        46%, 56% { opacity: 1; transform: translate(500px, 151px); } /* Row 1, position */
+        59%, 70% { opacity: 1; transform: translate(248px, 196px); } /* Row 2, low */
+        73%, 83% { opacity: 1; transform: translate(248px, 241px); } /* Row 3, low (SL breach) */
+        86%, 97% { opacity: 1; transform: translate(500px, 241px); } /* Row 3, position */
+        99%, 100% { opacity: 0; transform: translate(500px, 241px); }
+      }
+      @keyframes excelColor {
+        0%, 71% { stroke: #4CC38A; fill: rgba(76, 195, 138, 0.14); }
+        73%, 84% { stroke: #F87171; fill: rgba(248, 113, 113, 0.16); }
+        86%, 100% { stroke: #4CC38A; fill: rgba(76, 195, 138, 0.14); }
+      }
+      @keyframes excelHandleColor {
+        0%, 71% { fill: #4CC38A; }
+        73%, 84% { fill: #F87171; }
+        86%, 100% { fill: #4CC38A; }
+      }
+
+      /* Progressive reveal of computed columns */
+      .reveal-signals { animation: revealSignals 14s linear infinite; }
+      .reveal-r0 { animation: revealR0 14s linear infinite; }
+      .reveal-r1 { animation: revealR1 14s linear infinite; }
+      .reveal-r2 { animation: revealR2 14s linear infinite; }
+      .reveal-r3 { animation: revealR3 14s linear infinite; }
+
+      @keyframes revealSignals {
+        0%, 2% { opacity: 0.15; }
+        4%, 98% { opacity: 1; }
+        100% { opacity: 0.15; }
+      }
+      @keyframes revealR0 {
+        0%, 17% { opacity: 0; }
+        19%, 98% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      @keyframes revealR1 {
+        0%, 44% { opacity: 0; }
+        46%, 98% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      @keyframes revealR2 {
+        0%, 58% { opacity: 0; }
+        60%, 98% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+      @keyframes revealR3 {
+        0%, 84% { opacity: 0; }
+        86%, 98% { opacity: 1; }
+        100% { opacity: 0; }
+      }
+
+      /* Captions for each step */
+      .cap-0 { animation: cap0 14s linear infinite; }
+      .cap-1 { animation: cap1 14s linear infinite; }
+      .cap-2 { animation: cap2 14s linear infinite; }
+      .cap-3 { animation: cap3 14s linear infinite; }
+      .cap-4 { animation: cap4 14s linear infinite; }
+      .cap-5 { animation: cap5 14s linear infinite; }
+      .cap-6 { animation: cap6 14s linear infinite; }
+
+      @keyframes cap0 { 0%, 16% { opacity: 1; } 17%, 100% { opacity: 0; } }
+      @keyframes cap1 { 0%, 16% { opacity: 0; } 17%, 30% { opacity: 1; } 31%, 100% { opacity: 0; } }
+      @keyframes cap2 { 0%, 30% { opacity: 0; } 31%, 44% { opacity: 1; } 45%, 100% { opacity: 0; } }
+      @keyframes cap3 { 0%, 44% { opacity: 0; } 45%, 57% { opacity: 1; } 58%, 100% { opacity: 0; } }
+      @keyframes cap4 { 0%, 57% { opacity: 0; } 58%, 71% { opacity: 1; } 72%, 100% { opacity: 0; } }
+      @keyframes cap5 { 0%, 71% { opacity: 0; } 72%, 84% { opacity: 1; } 85%, 100% { opacity: 0; } }
+      @keyframes cap6 { 0%, 84% { opacity: 0; } 85%, 99% { opacity: 1; } 100% { opacity: 0; } }
+
+      /* Progress bar */
+      .progress-fill {
+        transform-box: fill-box;
+        transform-origin: 0% 50%;
+        animation: progressBar 14s linear infinite;
+      }
+      @keyframes progressBar {
+        0% { transform: scaleX(0); fill: #38BDF8; }
+        16.5% { fill: #38BDF8; }
+        17% { fill: #4CC38A; }
+        71.5% { fill: #4CC38A; }
+        72% { fill: #F87171; }
+        84.5% { fill: #F87171; }
+        85% { fill: #4CC38A; }
+        100% { transform: scaleX(1); fill: #4CC38A; }
+      }
+    </style>
+  </defs>
+
+  <!-- Outer Card -->
+  <rect x="2" y="2" width="856" height="376" rx="12" fill="#11141B" stroke="#262C3A" stroke-width="1.5" />
+
+  <!-- Header -->
+  <text x="24" y="33" class="title">Vectorized Backtesting</text>
+  <text x="24" y="51" class="subtitle">1. Compute signals on the full DataFrame  →  2. Loop bars chronologically in Numba</text>
+
+  <!-- Stage Pills -->
+  <g>
+    <rect x="524" y="20" width="144" height="28" rx="6" stroke-width="1.2" class="pill-1-bg" />
+    <text x="596" y="38" text-anchor="middle" class="pill-text pill-1-txt">1. create_signal()</text>
+
+    <rect x="678" y="20" width="158" height="28" rx="6" stroke-width="1.2" class="pill-2-bg" />
+    <text x="757" y="38" text-anchor="middle" class="pill-text pill-2-txt">2. .backtest() loop</text>
+  </g>
+
+  <!-- Table Container -->
+  <rect x="24" y="68" width="812" height="218" rx="8" fill="#161A23" stroke="#262C3A" stroke-width="1.2" />
+
+  <!-- Table Header Background -->
+  <path d="M24 76 a8 8 0 0 1 8 -8 h796 a8 8 0 0 1 8 8 v30 h-812 z" fill="#1C212D" />
+
+  <!-- Subtle Active Row Highlights -->
+  <rect x="25" y="106" width="810" height="45" fill="rgba(76, 195, 138, 0.05)" class="row-hl-0" />
+  <rect x="25" y="151" width="810" height="45" fill="rgba(76, 195, 138, 0.05)" class="row-hl-1" />
+  <rect x="25" y="196" width="810" height="45" fill="rgba(76, 195, 138, 0.05)" class="row-hl-2" />
+  <rect x="25" y="241" width="810" height="44" rx="4" fill="rgba(248, 113, 113, 0.06)" class="row-hl-3" />
+
+  <!-- Grid Lines -->
+  <g stroke="#242A37" stroke-width="1">
+    <!-- Horizontal -->
+    <line x1="24" y1="106" x2="836" y2="106" />
+    <line x1="24" y1="151" x2="836" y2="151" />
+    <line x1="24" y1="196" x2="836" y2="196" />
+    <line x1="24" y1="241" x2="836" y2="241" />
+    <!-- Vertical -->
+    <line x1="80" y1="68" x2="80" y2="286" />
+    <line x1="164" y1="68" x2="164" y2="286" />
+    <line x1="248" y1="68" x2="248" y2="286" />
+    <line x1="332" y1="68" x2="332" y2="286" />
+    <line x1="416" y1="68" x2="416" y2="286" />
+    <line x1="500" y1="68" x2="500" y2="286" />
+    <line x1="584" y1="68" x2="584" y2="286" />
+  </g>
+
+  <!-- Column Headers -->
+  <g text-anchor="middle" class="th">
+    <text x="52" y="92">bar</text>
+    <text x="122" y="92">open</text>
+    <text x="206" y="92">high</text>
+    <text x="290" y="92">low</text>
+    <text x="374" y="92">close</text>
+    <text x="458" y="92" fill="#38BDF8">signal</text>
+    <text x="542" y="92" fill="#4CC38A">position</text>
+  </g>
+  <text x="600" y="92" class="th" fill="#4CC38A">execution</text>
+
+  <!-- Static OHLC Data Rows -->
+  <g text-anchor="middle" class="td">
+    <!-- Row 0 -->
+    <text x="52" y="133" class="td-muted">0</text>
+    <text x="122" y="133">100.0</text>
+    <text x="206" y="133">103.0</text>
+    <text x="290" y="133">99.5</text>
+    <text x="374" y="133">102.0</text>
+
+    <!-- Row 1 -->
+    <text x="52" y="178" class="td-muted">1</text>
+    <text x="122" y="178">102.0</text>
+    <text x="206" y="178">105.0</text>
+    <text x="290" y="178">101.5</text>
+    <text x="374" y="178">104.0</text>
+
+    <!-- Row 2 -->
+    <text x="52" y="223" class="td-muted">2</text>
+    <text x="122" y="223">104.0</text>
+    <text x="206" y="223">106.0</text>
+    <text x="290" y="223">103.0</text>
+    <text x="374" y="223">105.0</text>
+
+    <!-- Row 3 -->
+    <text x="52" y="268" class="td-muted">3</text>
+    <text x="122" y="268">105.0</text>
+    <text x="206" y="268">105.5</text>
+    <text x="290" y="268">99.5</text>
+    <text x="374" y="268">100.5</text>
+  </g>
+
+  <!-- Signal Column (Revealed in Stage 1) -->
+  <g text-anchor="middle" class="reveal-signals">
+    <text x="458" y="133" class="td-buy">1.0</text>
+    <text x="458" y="178" class="td-muted">NaN</text>
+    <text x="458" y="223" class="td-muted">NaN</text>
+    <text x="458" y="268" class="td-muted">NaN</text>
+  </g>
+
+  <!-- Position & Execution Columns (Revealed row-by-row in Stage 2) -->
+  <g class="reveal-r0">
+    <text x="542" y="133" text-anchor="middle" class="td-muted">0</text>
+    <text x="600" y="133" class="td-action">Queue <tspan fill="#4CC38A" font-weight="600">BUY</tspan> → bar 1</text>
+  </g>
+
+  <g class="reveal-r1">
+    <text x="542" y="178" text-anchor="middle" class="td-buy">+1</text>
+    <text x="600" y="178" class="td-action"><tspan fill="#4CC38A" font-weight="600">BUY</tspan> fill @ 102.0 · set SL 100</text>
+  </g>
+
+  <g class="reveal-r2">
+    <text x="542" y="223" text-anchor="middle" class="td-buy">+1</text>
+    <text x="600" y="223" class="td-action">Hold · SL 100.0 untouched</text>
+  </g>
+
+  <g class="reveal-r3">
+    <text x="542" y="268" text-anchor="middle" class="td-muted">0</text>
+    <text x="600" y="268" class="td-action"><tspan fill="#F87171" font-weight="600">SL</tspan> fill @ 100.0 · flat</text>
+  </g>
+
+  <!-- Stage 1 Animated Column Selection Box (Excel-style) -->
+  <g class="stage1-col">
+    <rect x="416" y="106" width="84" height="180" rx="2" fill="rgba(56, 189, 248, 0.14)" stroke="#38BDF8" stroke-width="2.2" />
+    <rect x="496" y="282" width="7" height="7" fill="#38BDF8" stroke="#11141B" stroke-width="1" />
+  </g>
+
+  <!-- Stage 2 Animated Single-Cell Excel Cursor (84x45) -->
+  <g class="excel-cursor">
+    <rect x="0" y="0" width="84" height="45" rx="2" stroke-width="2.2" class="excel-box" />
+    <!-- Iconic Excel fill handle -->
+    <rect x="80" y="41" width="7" height="7" stroke="#11141B" stroke-width="1" class="excel-handle" />
+  </g>
+
+  <!-- Live Caption Box -->
+  <rect x="24" y="304" width="812" height="52" rx="8" fill="#161A23" stroke="#262C3A" stroke-width="1.2" />
+
+  <!-- Step Captions -->
+  <g class="cap-0">
+    <rect x="38" y="317" width="84" height="22" rx="4" fill="rgba(56, 189, 248, 0.16)" />
+    <text x="80" y="332" text-anchor="middle" class="caption-badge" fill="#38BDF8">STAGE 1</text>
+    <text x="136" y="333" class="caption-text">Vectorized pass: <tspan font-family="JetBrains Mono, monospace" fill="#38BDF8">create_signal()</tspan> computes the entire signal column at once.</text>
+  </g>
+
+  <g class="cap-1">
+    <rect x="38" y="317" width="84" height="22" rx="4" fill="rgba(76, 195, 138, 0.16)" />
+    <text x="80" y="332" text-anchor="middle" class="caption-badge" fill="#4CC38A">BAR 0</text>
+    <text x="136" y="333" class="caption-text">Bar 0 closes with <tspan font-family="JetBrains Mono, monospace" fill="#4CC38A">signal = 1.0</tspan> → queues a BUY order for Bar 1 (no same-bar fill).</text>
+  </g>
+
+  <g class="cap-2">
+    <rect x="38" y="317" width="84" height="22" rx="4" fill="rgba(76, 195, 138, 0.16)" />
+    <text x="80" y="332" text-anchor="middle" class="caption-badge" fill="#4CC38A">BAR 1 OPEN</text>
+    <text x="136" y="333" class="caption-text">Bar 1 opens at <tspan font-family="JetBrains Mono, monospace" fill="#F0F2F4">102.0</tspan> → pending BUY order fills immediately at open.</text>
+  </g>
+
+  <g class="cap-3">
+    <rect x="38" y="317" width="84" height="22" rx="4" fill="rgba(76, 195, 138, 0.16)" />
+    <text x="80" y="332" text-anchor="middle" class="caption-badge" fill="#4CC38A">BAR 1 CLOSE</text>
+    <text x="136" y="333" class="caption-text">Position updates to <tspan font-family="JetBrains Mono, monospace" fill="#4CC38A">+1</tspan> and queues a stop-loss at <tspan font-family="JetBrains Mono, monospace" fill="#F0F2F4">100.0</tspan> for Bar 2.</text>
+  </g>
+
+  <g class="cap-4">
+    <rect x="38" y="317" width="84" height="22" rx="4" fill="rgba(76, 195, 138, 0.16)" />
+    <text x="80" y="332" text-anchor="middle" class="caption-badge" fill="#4CC38A">BAR 2</text>
+    <text x="136" y="333" class="caption-text">Bar 2 <tspan font-family="JetBrains Mono, monospace" fill="#F0F2F4">low (103.0)</tspan> stays above SL (100.0) → keep position +1, re-queue SL for Bar 3.</text>
+  </g>
+
+  <g class="cap-5">
+    <rect x="38" y="317" width="84" height="22" rx="4" fill="rgba(248, 113, 113, 0.18)" />
+    <text x="80" y="332" text-anchor="middle" class="caption-badge" fill="#F87171">BAR 3 LOW</text>
+    <text x="136" y="333" class="caption-text">Bar 3 <tspan font-family="JetBrains Mono, monospace" fill="#F87171">low (99.5)</tspan> breaches SL (100.0) → stop-loss triggers at 100.0.</text>
+  </g>
+
+  <g class="cap-6">
+    <rect x="38" y="317" width="84" height="22" rx="4" fill="rgba(76, 195, 138, 0.16)" />
+    <text x="80" y="332" text-anchor="middle" class="caption-badge" fill="#4CC38A">BAR 3 CLOSE</text>
+    <text x="136" y="333" class="caption-text">Position flattens to <tspan font-family="JetBrains Mono, monospace" fill="#F0F2F4">0</tspan> — at most one trade executes per bar.</text>
+  </g>
+
+  <!-- Progress Bar -->
+  <rect x="25" y="352" width="810" height="3" rx="1.5" fill="#222836" />
+  <rect x="25" y="352" width="810" height="3" rx="1.5" class="progress-fill" />
+</svg>

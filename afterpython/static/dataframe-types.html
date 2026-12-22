@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>pfund — Types of DataFrames</title>
+<style>
+  :root {
+    --bg: #11141B;
+    --surface: #161A23;
+    --surface-2: #1C212D;
+    --border: #262C3A;
+    --grid: #232937;
+    --text: #F0F2F4;
+    --text-2: #D4D7DD;
+    --muted: #7C8494;
+    --slate: #94A3B8;
+    --slate-bg: rgba(148, 163, 184, 0.12);
+    --cyan: #38BDF8;
+    --cyan-bg: rgba(56, 189, 248, 0.14);
+    --amber: #F59E0B;
+    --amber-bg: rgba(245, 158, 11, 0.14);
+    --green: #4CC38A;
+    --green-bg: rgba(76, 195, 138, 0.15);
+    --purple: #A78BFA;
+    --purple-bg: rgba(167, 139, 250, 0.15);
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 12px 14px;
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg);
+    gap: 10px;
+  }
+
+  /* Top bar: selector tabs */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .tab {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    user-select: none;
+    white-space: nowrap;
+  }
+
+  .tab:hover {
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: #3A4358;
+  }
+
+  .tab .alias {
+    font-weight: 500;
+    opacity: 0.72;
+  }
+
+  .tab.active[data-view="data"] {
+    color: var(--cyan);
+    background: var(--cyan-bg);
+    border-color: var(--cyan);
+  }
+  .tab.active[data-view="features"] {
+    color: var(--amber);
+    background: var(--amber-bg);
+    border-color: var(--amber);
+  }
+  .tab.active[data-view="signals"] {
+    color: var(--green);
+    background: var(--green-bg);
+    border-color: var(--green);
+  }
+  .tab.active[data-view="trading"] {
+    color: var(--purple);
+    background: var(--purple-bg);
+    border-color: var(--purple);
+  }
+  .tab.active[data-view="full"] {
+    color: var(--text);
+    background: rgba(240, 242, 244, 0.12);
+    border-color: var(--text-2);
+  }
+
+  /* as_features toggle */
+  .toggle-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 9px;
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.15s, color 0.15s;
+  }
+
+  .toggle-wrap:hover {
+    border-color: #3A4358;
+    color: var(--text-2);
+  }
+
+  .switch {
+    width: 28px;
+    height: 15px;
+    border-radius: 99px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    position: relative;
+    transition: background 0.18s, border-color 0.18s;
+  }
+
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 1.5px;
+    left: 2px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: transform 0.18s, background 0.18s;
+  }
+
+  .toggle-wrap.on .switch {
+    background: var(--amber-bg);
+    border-color: var(--amber);
+  }
+
+  .toggle-wrap.on .switch::after {
+    transform: translateX(12px);
+    background: var(--amber);
+  }
+
+  .toggle-val {
+    font-weight: 700;
+    min-width: 34px;
+    color: var(--text-2);
+  }
+
+  .toggle-wrap.on .toggle-val {
+    color: var(--amber);
+  }
+
+  /* Table container */
+  .table-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 12px 10px;
+    min-height: 0;
+    gap: 8px;
+  }
+
+  /* Formula / composition strip inside stage */
+  .formula-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 2px;
+    min-height: 24px;
+  }
+
+  .formula-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    flex-wrap: wrap;
+  }
+
+  .chip {
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-weight: 700;
+    border: 1px solid transparent;
+  }
+  .chip.slate  { color: var(--slate);  background: var(--slate-bg);  border-color: rgba(148,163,184,0.35); }
+  .chip.cyan   { color: var(--cyan);   background: var(--cyan-bg);   border-color: rgba(56,189,248,0.4); }
+  .chip.amber  { color: var(--amber);  background: var(--amber-bg);  border-color: rgba(245,158,11,0.4); }
+  .chip.green  { color: var(--green);  background: var(--green-bg);  border-color: rgba(76,195,138,0.4); }
+  .chip.purple { color: var(--purple); background: var(--purple-bg); border-color: rgba(167,139,250,0.45); }
+  .chip.white  { color: var(--text);   background: rgba(240,242,244,0.1); border-color: rgba(240,242,244,0.3); }
+
+  .op {
+    color: var(--muted);
+    font-weight: 700;
+  }
+
+  .kind-code {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  /* Spreadsheet grid */
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    table-layout: fixed;
+    font-family: var(--mono);
+  }
+
+  /* Group header row */
+  tr.group-row th {
+    font-family: var(--sans);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    padding: 4px 4px 5px;
+    text-align: center;
+    border-bottom: 2px solid transparent;
+    transition: opacity 0.2s ease, color 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+    border-radius: 6px 6px 0 0;
+  }
+
+  tr.group-row th.g-keys   { color: var(--slate); border-bottom-color: rgba(148,163,184,0.5); }
+  tr.group-row th.g-data   { color: var(--cyan);  border-bottom-color: var(--cyan); }
+  tr.group-row th.g-child  { color: var(--amber); border-bottom-color: var(--amber); }
+  tr.group-row th.g-signal { color: var(--green); border-bottom-color: var(--green); }
+
+  tr.group-row th.dim {
+    opacity: 0.2;
+  }
+
+  /* Column name row */
+  tr.col-row th {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--text);
+    background: var(--surface-2);
+    padding: 7px 4px;
+    text-align: center;
+    border-top: 1px solid var(--grid);
+    border-bottom: 1px solid var(--grid);
+    border-right: 1px solid var(--grid);
+    transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  tr.col-row th:first-child { border-left: 1px solid var(--grid); }
+
+  /* Data cells */
+  tbody td {
+    font-size: 11.5px;
+    color: var(--text-2);
+    padding: 8px 4px;
+    text-align: center;
+    border-bottom: 1px solid var(--grid);
+    border-right: 1px solid var(--grid);
+    transition: opacity 0.2s ease, background 0.2s ease, color 0.2s ease;
+    white-space: nowrap;
+  }
+
+  tbody td:first-child { border-left: 1px solid var(--grid); }
+
+  /* Active group tinting */
+  .cell-keys.lit   { background: rgba(148, 163, 184, 0.08); color: var(--text); }
+  .cell-data.lit   { background: rgba(56, 189, 248, 0.11);  color: #BAE6FD; }
+  .cell-child.lit  { background: rgba(245, 158, 11, 0.11);  color: #FDE68A; }
+  .cell-signal.lit { background: rgba(76, 195, 138, 0.12);  color: #A7F3D0; }
+
+  tr.col-row th.cell-keys.lit   { background: rgba(148, 163, 184, 0.16); color: var(--text); }
+  tr.col-row th.cell-data.lit   { background: rgba(56, 189, 248, 0.2);   color: var(--cyan); }
+  tr.col-row th.cell-child.lit  { background: rgba(245, 158, 11, 0.2);   color: var(--amber); }
+  tr.col-row th.cell-signal.lit { background: rgba(76, 195, 138, 0.22);  color: var(--green); }
+
+  /* When trading_df is selected, tint active non-key cells with a subtle purple glow border on header */
+  .mode-trading tr.group-row th.lit-group {
+    box-shadow: inset 0 2px 0 var(--purple);
+    background: rgba(167, 139, 250, 0.08);
+  }
+
+  .dim {
+    opacity: 0.2;
+  }
+
+  .nan-val {
+    color: var(--muted);
+    font-style: italic;
+  }
+
+  /* Bottom caption bar */
+  .caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 12px;
+    min-height: 46px;
+  }
+
+  .caption-text {
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--text-2);
+  }
+
+  .caption-text strong {
+    color: var(--text);
+  }
+
+  .caption-text code {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  .nav-btns {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .nav-btn {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 9px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+    user-select: none;
+  }
+
+  .nav-btn:hover {
+    background: #252C3B;
+    border-color: #3A4358;
+    color: var(--text);
+  }
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <!-- Top Bar -->
+  <div class="topbar">
+    <div class="tabs" id="tabs">
+      <button class="tab" data-view="data">data_df</button>
+      <button class="tab" data-view="features">features_df<span class="alias"> / X</span></button>
+      <button class="tab" data-view="signals">signals_df</button>
+      <button class="tab" data-view="trading">trading_df<span class="alias"> / df</span></button>
+      <button class="tab active" data-view="full">full_df</button>
+    </div>
+  </div>
+
+  <!-- Table Stage -->
+  <div class="table-stage" id="stage">
+    <div class="formula-bar">
+      <div class="formula-left" id="formulaLeft"></div>
+      <div class="kind-code" id="kindCode">get_df(kind="full")</div>
+    </div>
+
+    <table>
+      <colgroup>
+        <col style="width: 7.5%;" />
+        <col style="width: 11%;" />
+        <col style="width: 8.5%;" />
+        <col style="width: 8.5%;" />
+        <col style="width: 8.5%;" />
+        <col style="width: 8.5%;" />
+        <col style="width: 8.5%;" />
+        <col style="width: 9.5%;" />
+        <col style="width: 9.5%;" />
+        <col style="width: 9.5%;" />
+        <col style="width: 10.5%;" />
+      </colgroup>
+      <thead>
+        <tr class="group-row">
+          <th colspan="3" class="g-keys" data-group="keys">Keys</th>
+          <th colspan="5" class="g-data" data-group="data">Raw Data (add_data)</th>
+          <th colspan="2" class="g-child" data-group="child">Child Signals</th>
+          <th colspan="1" class="g-signal" data-group="signal">Output</th>
+        </tr>
+        <tr class="col-row">
+          <th class="cell-keys" data-group="keys">date</th>
+          <th class="cell-keys" data-group="keys">product</th>
+          <th class="cell-keys" data-group="keys">res</th>
+          <th class="cell-data" data-group="data">open</th>
+          <th class="cell-data" data-group="data">high</th>
+          <th class="cell-data" data-group="data">low</th>
+          <th class="cell-data" data-group="data">close</th>
+          <th class="cell-data" data-group="data">volume</th>
+          <th class="cell-child" data-group="child">sma</th>
+          <th class="cell-child" data-group="child">rsi</th>
+          <th class="cell-signal" data-group="signal">signal</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="cell-keys" data-group="keys">10:00</td>
+          <td class="cell-keys" data-group="keys">BTC_PERP</td>
+          <td class="cell-keys" data-group="keys">1m</td>
+          <td class="cell-data" data-group="data">100</td>
+          <td class="cell-data" data-group="data">102</td>
+          <td class="cell-data" data-group="data">99</td>
+          <td class="cell-data" data-group="data">101</td>
+          <td class="cell-data" data-group="data">50</td>
+          <td class="cell-child" data-group="child">98</td>
+          <td class="cell-child" data-group="child">54</td>
+          <td class="cell-signal" data-group="signal">1.0</td>
+        </tr>
+        <tr>
+          <td class="cell-keys" data-group="keys">10:01</td>
+          <td class="cell-keys" data-group="keys">BTC_PERP</td>
+          <td class="cell-keys" data-group="keys">1m</td>
+          <td class="cell-data" data-group="data">101</td>
+          <td class="cell-data" data-group="data">104</td>
+          <td class="cell-data" data-group="data">100</td>
+          <td class="cell-data" data-group="data">103</td>
+          <td class="cell-data" data-group="data">80</td>
+          <td class="cell-child" data-group="child">100</td>
+          <td class="cell-child" data-group="child">62</td>
+          <td class="cell-signal nan-val" data-group="signal">NaN</td>
+        </tr>
+        <tr>
+          <td class="cell-keys" data-group="keys">10:02</td>
+          <td class="cell-keys" data-group="keys">BTC_PERP</td>
+          <td class="cell-keys" data-group="keys">1m</td>
+          <td class="cell-data" data-group="data">103</td>
+          <td class="cell-data" data-group="data">103</td>
+          <td class="cell-data" data-group="data">97</td>
+          <td class="cell-data" data-group="data">98</td>
+          <td class="cell-data" data-group="data">95</td>
+          <td class="cell-child" data-group="child">101</td>
+          <td class="cell-child" data-group="child">41</td>
+          <td class="cell-signal" data-group="signal">-1.0</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Bottom Caption -->
+  <div class="caption">
+    <div class="caption-text" id="captionText"></div>
+    <div class="nav-btns">
+      <button class="nav-btn" id="prevBtn">◀ Prev</button>
+      <button class="nav-btn" id="nextBtn">Next ▶</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const ORDER = ["data", "features", "signals", "trading", "full"];
+  let currentView = "full";
+
+  const stage = document.getElementById("stage");
+  const formulaLeft = document.getElementById("formulaLeft");
+  const kindCode = document.getElementById("kindCode");
+  const captionText = document.getElementById("captionText");
+
+  function getActiveGroups(view) {
+    if (view === "data") return ["keys", "data"];
+    if (view === "features") return ["keys", "child"];
+    if (view === "signals") return ["keys", "signal"];
+    if (view === "trading") return ["keys", "child", "signal"];
+    return ["keys", "data", "child", "signal"];
+  }
+
+  function renderFormula(view) {
+    if (view === "data") {
+      return `<span class="chip cyan">data_df</span><span class="op">=</span><span class="chip slate">keys</span><span class="op">+</span><span class="chip cyan">raw data</span>`;
+    }
+    if (view === "features") {
+      return `<span class="chip amber">features_df / X</span><span class="op">=</span><span class="chip slate">keys</span><span class="op">+</span><span class="chip amber">features</span>`;
+    }
+    if (view === "signals") {
+      return `<span class="chip green">signals_df</span><span class="op">=</span><span class="chip slate">keys</span><span class="op">+</span><span class="chip green">output</span>`;
+    }
+    if (view === "trading") {
+      return `<span class="chip purple">trading_df / df</span><span class="op">=</span><span class="chip amber">features_df</span><span class="op">+</span><span class="chip green">signals_df</span>`;
+    }
+    return `<span class="chip white">full_df / complete_df</span><span class="op">=</span><span class="chip cyan">data_df</span><span class="op">+</span><span class="chip purple">trading_df</span>`;
+  }
+
+  function renderCaption(view) {
+    if (view === "data") {
+      return `<strong>data_df</strong> — Raw input data from <code>add_data()</code> (e.g. OHLCV, news), merged across categories.`;
+    }
+    if (view === "features") {
+      return `<strong>features_df</strong> (alias <code>X</code>) — Input features fed into your strategy, model, or feature (e.g. signals from child features/models).`;
+    }
+    if (view === "signals") {
+      return `<strong>signals_df</strong> — Only the key columns and the output signal column(s) produced by this strategy, model, or feature.`;
+    }
+    if (view === "trading") {
+      return `<strong>trading_df</strong> (alias <code>df</code>) — Combines <code>features_df + signals_df</code>. This is the working DataFrame persisted by <code>save_df()</code>.`;
+    }
+    return `<strong>full_df</strong> (alias <code>complete_df</code>) — Joins <code>data_df + trading_df</code> (deduplicated) so you can inspect raw data, features, and signals together.`;
+  }
+
+  function render() {
+    const activeGroups = getActiveGroups(currentView);
+
+    document.querySelectorAll(".tab").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.view === currentView);
+    });
+
+    stage.classList.toggle("mode-trading", currentView === "trading");
+
+    document.querySelectorAll("[data-group]").forEach(el => {
+      const grp = el.dataset.group;
+      const isLit = activeGroups.includes(grp);
+      el.classList.toggle("lit", isLit);
+      el.classList.toggle("dim", !isLit);
+      if (el.tagName === "TH" && el.parentElement.classList.contains("group-row")) {
+        el.classList.toggle("lit-group", isLit);
+      }
+    });
+
+    formulaLeft.innerHTML = renderFormula(currentView);
+    kindCode.textContent = `strategy.get_df(kind="${currentView}")`;
+    captionText.innerHTML = renderCaption(currentView);
+  }
+
+  document.getElementById("tabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab");
+    if (!btn) return;
+    currentView = btn.dataset.view;
+    render();
+  });
+
+  document.getElementById("prevBtn").addEventListener("click", () => {
+    const idx = ORDER.indexOf(currentView);
+    currentView = ORDER[(idx - 1 + ORDER.length) % ORDER.length];
+    render();
+  });
+
+  document.getElementById("nextBtn").addEventListener("click", () => {
+    const idx = ORDER.indexOf(currentView);
+    currentView = ORDER[(idx + 1) % ORDER.length];
+    render();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") document.getElementById("prevBtn").click();
+    if (e.key === "ArrowRight") document.getElementById("nextBtn").click();
+  });
+
+  render();
+</script>
+</body>
+</html>

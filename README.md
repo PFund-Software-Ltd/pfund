@@ -220,6 +220,7 @@ import pfund as pf
 trading_venue = "BYBIT"
 btc, eth = "BTC_USDT_PERP", "ETH_USDT_PERP"
 
+# NOTE: live trading is NOT supported yet.
 engine = pf.TradeEngine(env="LIVE")
 strategy = engine.add_strategy(YourStrategy(), resolution="1m")
 strategy.add_account(pf.Bybit.Account())

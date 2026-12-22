@@ -19,36 +19,63 @@ project:
   title: ''
   description: The Algo-Trading Framework for Polars
   keywords:
+  - polars
   - algo-trading
   - algorithmic-trading
   - quant
+  - quantitative-research
   - quantitative-finance
   - trading
   - backtesting
-  - event-driven
-  - live-trading
-  - paper-trading
+  - dataframe
   - machine-learning
   - stocks
   - futures
-  - options
   - crypto
-  - defi
   thumbnail: ../static/thumbnail.png
+  static_files:
+    - ../static/vectorized-backtest-flow.html
+    - ../static/dataframe-types.html
+    - ../static/dataset-splits.html
   toc:
     - file: overview.md
     - file: installation.md
     - file: quickstart.md
     - title: Concepts
       children:
+        - file: concepts/algo_trading.md
+        - file: concepts/environments.md
         - file: concepts/product.md
         - file: concepts/resolution.md
+        - file: concepts/components.md
+        - file: concepts/dataframes.md
+        - file: concepts/dataset.md
         - file: concepts/backtesting.md
-    - file: integrations.md
-    - file: migrating-from-vectorbt.md
+        - file: concepts/prototyping.md
+    # - file: data.md
+    # - title: 🔨 Building Components
+    #   children:
+    #     - file: building_components/strategy.md
+    #     - file: building_components/model.md
+    #     - file: building_components/feature.md
+    #     - file: building_components/artifacts.md
+    #     - file: building_components/putting_it_together.md
+    # - file: lifecycle_hooks.md
+    # - file: sandbox_trading.md
+    # - file: live_trading.md
+    # - file: integrations.md
+    # - file: walkthrough.md
+    # - title: Comparisons
+    #   children:
+    #     - file: comparisons/vectorbt.md
+    # - title: Migration Guides
+    #   children:
+    #     - file: migration_guides/migrating_from_vectorbt.md
+        # - file: migration_guides/migrating_from_backtrader.md
+    - file: supported.md
     - file: commands.md
     - file: config.md
-    - file: CONTRIBUTING.md
+    # - file: CONTRIBUTING.md
 site:
   template: book-theme
   # options:

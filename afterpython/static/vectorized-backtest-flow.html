@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>pfund — Vectorized Backtesting Walkthrough</title>
+<style>
+  :root {
+    --bg: #11141B;
+    --surface: #161A23;
+    --surface-2: #1C212D;
+    --border: #262C3A;
+    --grid: #232937;
+    --text: #F0F2F4;
+    --text-2: #D4D7DD;
+    --muted: #7C8494;
+    --cyan: #38BDF8;
+    --cyan-bg: rgba(56, 189, 248, 0.14);
+    --green: #4CC38A;
+    --green-bg: rgba(76, 195, 138, 0.15);
+    --amber: #F59E0B;
+    --amber-bg: rgba(245, 158, 11, 0.14);
+    --red: #F87171;
+    --red-bg: rgba(248, 113, 113, 0.16);
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 10px 14px 10px;
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg);
+    gap: 8px;
+  }
+
+  /* Header & Controls */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: nowrap;
+  }
+
+  .title-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .stage-pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--cyan);
+    background: var(--cyan-bg);
+    color: var(--cyan);
+    white-space: nowrap;
+    transition: all 0.2s ease;
+  }
+
+  .stage-pill.stage2 {
+    border-color: var(--green);
+    background: var(--green-bg);
+    color: var(--green);
+  }
+
+  .stage-pill.stage-sl {
+    border-color: var(--red);
+    background: var(--red-bg);
+    color: var(--red);
+  }
+
+  .config-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+
+  .config-bar code {
+    color: var(--text-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .btn {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 8px;
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+    user-select: none;
+    white-space: nowrap;
+  }
+
+  .btn:hover:not(:disabled) {
+    background: #252C3B;
+    border-color: #3A4358;
+    color: var(--text);
+  }
+
+  .btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .btn.primary {
+    background: rgba(76, 195, 138, 0.16);
+    border-color: var(--green);
+    color: var(--green);
+  }
+
+  .btn.primary:hover:not(:disabled) {
+    background: rgba(76, 195, 138, 0.26);
+  }
+
+  .step-counter {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+    min-width: 38px;
+    text-align: center;
+  }
+
+  /* DataFrame Table */
+  .table-wrap {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    table-layout: fixed;
+  }
+
+  th, td {
+    text-align: center;
+    border-right: 1px solid var(--grid);
+    border-bottom: 1px solid var(--grid);
+    position: relative;
+    transition: background 0.2s ease, color 0.2s ease, opacity 0.2s ease;
+  }
+
+  th:last-child, td:last-child { border-right: none; }
+  tbody tr:last-child td { border-bottom: none; }
+
+  /* Group header row */
+  thead tr.group-row th {
+    font-family: var(--sans);
+    font-size: 9.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 4px 2px;
+    background: #181D28;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+
+  thead tr.group-row th.grp-signal { color: var(--cyan); }
+  thead tr.group-row th.grp-order { color: #A78BFA; }
+  thead tr.group-row th.grp-trade { color: var(--green); }
+  thead tr.group-row th.grp-pos { color: #60A5FA; }
+  thead tr.group-row th.grp-stop { color: var(--red); }
+
+  /* Column name row */
+  thead tr.col-row th {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 5px 2px;
+    background: var(--surface-2);
+    color: var(--text-2);
+    border-bottom: 1px solid var(--border);
+  }
+
+  col.c-bar { width: 4.5%; }
+  col.c-ohlc { width: 7.3%; }
+  col.c-sig { width: 7.5%; }
+  col.c-num { width: 8.4%; }
+
+  tbody td {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 5px 2px;
+    color: var(--text-2);
+    height: 33px;
+  }
+
+  tbody td.col-bar {
+    color: var(--muted);
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.015);
+  }
+
+  tbody tr.row-active td {
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  .val-hidden {
+    opacity: 0.12;
+  }
+
+  .val-nan {
+    color: #555D6E;
+    font-size: 11px;
+  }
+
+  .val-pos { color: var(--green); font-weight: 700; }
+  .val-neg { color: var(--red); font-weight: 700; }
+  .val-sig { color: var(--cyan); font-weight: 700; }
+  .val-stop { color: var(--red); font-weight: 700; }
+
+  /* Excel-style cell highlights */
+  td.hl-read {
+    background: var(--amber-bg) !important;
+    color: #FDE68A;
+    box-shadow: inset 0 0 0 1.8px var(--amber);
+    z-index: 2;
+  }
+
+  td.hl-write {
+    background: var(--green-bg) !important;
+    color: #A7F3D0;
+    box-shadow: inset 0 0 0 2px var(--green);
+    z-index: 3;
+  }
+
+  td.hl-write::after,
+  td.hl-cyan::after,
+  td.hl-red::after {
+    content: "";
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 6px;
+    height: 6px;
+    border: 1px solid var(--bg);
+  }
+
+  td.hl-write::after { background: var(--green); }
+
+  td.hl-cyan {
+    background: var(--cyan-bg) !important;
+    box-shadow: inset 0 0 0 2px var(--cyan);
+    z-index: 3;
+  }
+  td.hl-cyan::after { background: var(--cyan); }
+
+  td.hl-red {
+    background: var(--red-bg) !important;
+    color: #FECACA;
+    box-shadow: inset 0 0 0 2px var(--red);
+    z-index: 3;
+  }
+  td.hl-red::after { background: var(--red); }
+
+  /* Step Dots & Legend Row */
+  .meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .dots {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .dot {
+    width: 24px;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    padding: 0;
+  }
+
+  .dot:hover { background: #2E3648; }
+  .dot.active { background: var(--green); border-color: var(--green); width: 34px; }
+  .dot.active.cyan { background: var(--cyan); border-color: var(--cyan); }
+  .dot.active.red { background: var(--red); border-color: var(--red); }
+
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+
+  .sw-read { background: var(--amber-bg); border: 1.5px solid var(--amber); }
+  .sw-write { background: var(--green-bg); border: 1.5px solid var(--green); }
+  .sw-stop { background: var(--red-bg); border: 1.5px solid var(--red); }
+
+  /* Caption Box */
+  .caption-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    min-height: 58px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+  }
+
+  .caption-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .caption-body {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--text-2);
+  }
+
+  .caption-body code {
+    font-family: var(--mono);
+    font-size: 11px;
+    background: var(--surface-2);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: var(--text);
+  }
+
+  .c-cyan { color: var(--cyan) !important; }
+  .c-green { color: var(--green) !important; }
+  .c-amber { color: var(--amber) !important; }
+  .c-red { color: var(--red) !important; }
+</style>
+</head>
+<body>
+<div class="app" tabindex="0" id="app">
+  <!-- Top Bar -->
+  <div class="topbar">
+    <div class="title-group">
+      <span class="stage-pill" id="stagePill">Vectorized · Create Signal</span>
+    </div>
+    <div class="controls">
+      <button class="btn" id="btnReset" title="Reset to step 1">↺</button>
+      <button class="btn" id="btnPrev" title="Previous step (←)">← Prev</button>
+      <button class="btn primary" id="btnPlay" title="Auto-play / Pause (Space)">▶ Play</button>
+      <button class="btn" id="btnNext" title="Next step (→)">Next →</button>
+      <span class="step-counter" id="stepCounter">1 / 7</span>
+    </div>
+  </div>
+
+  <!-- Config Row -->
+  <div class="config-bar">
+    <span>Config:</span>
+    <code>fill_price="close"</code>
+    <code>stop_loss=0.02</code>
+  </div>
+
+  <!-- 12-Column Real BacktestDataFrame -->
+  <div class="table-wrap">
+    <table>
+      <colgroup>
+        <col class="c-bar" />
+        <col class="c-ohlc" /><col class="c-ohlc" /><col class="c-ohlc" /><col class="c-ohlc" />
+        <col class="c-sig" />
+        <col class="c-num" /><col class="c-num" />
+        <col class="c-num" /><col class="c-num" />
+        <col class="c-num" /><col class="c-num" />
+        <col class="c-num" />
+      </colgroup>
+      <thead>
+        <tr class="group-row">
+          <th></th>
+          <th colspan="4">Market Data (OHLC)</th>
+          <th class="grp-signal">Signal</th>
+          <th colspan="2" class="grp-order">Order (Bar i)</th>
+          <th colspan="2" class="grp-trade">Trade (Fill)</th>
+          <th colspan="2" class="grp-pos">Position</th>
+          <th class="grp-stop">Stop</th>
+        </tr>
+        <tr class="col-row">
+          <th>bar</th>
+          <th>open</th>
+          <th>high</th>
+          <th>low</th>
+          <th>close</th>
+          <th>signal</th>
+          <th>order<br/>price</th>
+          <th>order<br/>size</th>
+          <th>trade<br/>price</th>
+          <th>trade<br/>size</th>
+          <th>pos-<br/>ition</th>
+          <th>avg<br/>price</th>
+          <th>stop<br/>price</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+
+  <!-- Step Dots + Legend -->
+  <div class="meta-row">
+    <div class="dots" id="dots"></div>
+    <div class="legend">
+      <span class="legend-item"><span class="swatch sw-read"></span>Read</span>
+      <span class="legend-item"><span class="swatch sw-write"></span>Write</span>
+      <span class="legend-item"><span class="swatch sw-stop"></span>Stop trigger</span>
+    </div>
+  </div>
+
+  <!-- Live Step Explanation -->
+  <div class="caption-box">
+    <div class="caption-title" id="capTitle"></div>
+    <div class="caption-body" id="capBody"></div>
+  </div>
+</div>
+
+<script>
+  const COLS = [
+    "bar", "open", "high", "low", "close",
+    "signal",
+    "order_price", "order_size",
+    "trade_price", "trade_size",
+    "position", "avg_price",
+    "stop_price"
+  ];
+
+  // Final BacktestDataFrame values (exact 2% SL: 100 * 0.98 = 98)
+  const ROWS = [
+    { bar: "0", open: "98",  high: "101", low: "97",  close: "100", signal: "1",   order_price: "100", order_size: "+1",  trade_price: "NaN", trade_size: "NaN", position: "0",   avg_price: "NaN", stop_price: "NaN" },
+    { bar: "1", open: "101", high: "103", low: "99",  close: "102", signal: "NaN", order_price: "NaN", order_size: "NaN", trade_price: "100", trade_size: "+1",  position: "+1",  avg_price: "100", stop_price: "NaN" },
+    { bar: "2", open: "102", high: "104", low: "101", close: "103", signal: "NaN", order_price: "NaN", order_size: "NaN", trade_price: "NaN", trade_size: "NaN", position: "+1",  avg_price: "100", stop_price: "98"  },
+    { bar: "3", open: "103", high: "104", low: "97",  close: "99",  signal: "NaN", order_price: "NaN", order_size: "NaN", trade_price: "98",  trade_size: "-1",  position: "0",   avg_price: "NaN", stop_price: "NaN" },
+  ];
+
+  // Which cells are revealed at or before each step (0-indexed)
+  // Step 0: Stage 1 signal column computed
+  // Step 1: Bar 0 close -> order_price, order_size, position (0)
+  // Step 2: Bar 1 open -> trade_price, trade_size
+  // Step 3: Bar 1 close -> position (+1), avg_price (100.0)
+  // Step 4: Bar 2 -> low checked, position (+1), avg_price (100.0)
+  // Step 5: Bar 3 -> low breaches SL -> stop_price (bar 2) & trade_price, trade_size (bar 3)
+  // Step 6: Bar 3 close -> position (0), avg_price (NaN)
+  const STEPS = [
+    {
+      stage: "Vectorized · Create Signal",
+      stageClass: "",
+      dotClass: "cyan",
+      activeRow: -1,
+      reads: [],
+      writes: [[0,"signal"], [1,"signal"], [2,"signal"], [3,"signal"]],
+      writeClass: "hl-cyan",
+      revealedUpTo: (r, c) => ["bar","open","high","low","close","signal"].includes(c),
+      title: "1. Vectorized pass — create_signal() fills the signal column at once",
+      body: `Before any bar loop runs, <code>create_signal()</code> computes the entire <code class="c-cyan">signal</code> column across all rows in Polars (Bar 0 = <code class="c-cyan">1</code> buy, Bars 1–3 = <code>NaN</code> hold).<br/><strong class="c-amber">Careful:</strong> don't peek into the future (e.g. <code>shift(-1)</code>) — <code>pfund</code> cannot detect look-ahead bias here.`
+    },
+    {
+      stage: "Bar 0 Close · Order Placed",
+      stageClass: "stage2",
+      dotClass: "",
+      activeRow: 0,
+      reads: [[0,"close"], [0,"signal"]],
+      writes: [[0,"order_price"], [0,"order_size"], [0,"position"]],
+      writeClass: "hl-write",
+      revealedUpTo: (r, c) =>
+        ["bar","open","high","low","close","signal"].includes(c) ||
+        (r === 0 && ["order_price","order_size","trade_price","trade_size","position","avg_price"].includes(c)),
+      title: "2. Bar 0 closes — signal = 1 queues a BUY order for Bar 1",
+      body: `At the close of Bar 0, <code class="c-amber">signal = 1</code> places a pending market BUY (<code class="c-green">order_price = 100</code>, <code class="c-green">order_size = +1</code>). No fill happens on Bar 0 itself — orders placed at bar <code>i</code> close are checked starting on bar <code>i + 1</code>.`
+    },
+    {
+      stage: "Bar 1 Open · Trade Executed",
+      stageClass: "stage2",
+      dotClass: "",
+      activeRow: 1,
+      reads: [[0,"close"], [0,"order_price"], [0,"order_size"]],
+      writes: [[1,"trade_price"], [1,"trade_size"]],
+      writeClass: "hl-write",
+      revealedUpTo: (r, c) =>
+        ["bar","open","high","low","close","signal"].includes(c) ||
+        (r === 0 && c !== "stop_price") ||
+        (r === 1 && ["trade_price","trade_size"].includes(c)),
+      title: "3. Bar 1 opens — Bar 0's pending BUY fills at prev close",
+      body: `Bar 0's pending order executes on Bar 1. With the default <code>fill_price="close"</code>, the market BUY fills at Bar 0's <code class="c-amber">close (100)</code> (rather than Bar 1's <code>open = 101</code>), recording <code class="c-green">trade_price = 100</code> and <code class="c-green">trade_size = +1</code>.`
+    },
+    {
+      stage: "Bar 1 Close · Position Updated",
+      stageClass: "stage2",
+      dotClass: "",
+      activeRow: 1,
+      reads: [[1,"trade_price"], [1,"trade_size"]],
+      writes: [[1,"position"], [1,"avg_price"]],
+      writeClass: "hl-write",
+      revealedUpTo: (r, c) =>
+        ["bar","open","high","low","close","signal"].includes(c) ||
+        (r === 0 && c !== "stop_price") ||
+        (r === 1 && c !== "stop_price"),
+      title: "4. Bar 1 closes — position updates & 2% stop-loss is queued",
+      body: `After the fill, Bar 1 records <code class="c-green">position = +1</code> and <code class="c-green">avg_price = 100</code>. Because <code>stop_loss = 0.02</code>, the kernel queues a stop-loss at <code>100 × 0.98 = 98</code> to be checked on Bar 2.`
+    },
+    {
+      stage: "Bar 2 · Position Held",
+      stageClass: "stage2",
+      dotClass: "",
+      activeRow: 2,
+      reads: [[2,"low"]],
+      writes: [[2,"position"], [2,"avg_price"]],
+      writeClass: "hl-write",
+      revealedUpTo: (r, c) =>
+        ["bar","open","high","low","close","signal"].includes(c) ||
+        (r <= 1 && c !== "stop_price") ||
+        (r === 2 && c !== "stop_price"),
+      title: "5. Bar 2 — low (101) stays above SL (98), position held",
+      body: `Bar 2's <code class="c-amber">low (101)</code> never reaches the <code>98</code> stop-loss, and <code>signal</code> is <code>NaN</code>. No trade occurs; <code class="c-green">position (+1)</code> and <code class="c-green">avg_price (100)</code> carry forward, and the <code>98</code> SL is re-queued for Bar 3.`
+    },
+    {
+      stage: "Bar 3 · Stop-Loss Hit",
+      stageClass: "stage-sl",
+      dotClass: "red",
+      activeRow: 3,
+      reads: [[3,"low"]],
+      writes: [[2,"stop_price"], [3,"trade_price"], [3,"trade_size"]],
+      writeClass: "hl-red",
+      revealedUpTo: (r, c) =>
+        ["bar","open","high","low","close","signal"].includes(c) ||
+        (r <= 1) ||
+        (r === 2) ||
+        (r === 3 && ["order_price","order_size","trade_price","trade_size"].includes(c)),
+      title: "6. Bar 3 — low (97) breaches SL (98) → stop-loss fills",
+      body: `Bar 3's <code class="c-amber">low (97)</code> drops through the <code>98</code> stop level. The kernel records <code class="c-red">stop_price = 98</code> on Bar 2 (where the stop was placed) and fills the exit on Bar 3 at <code class="c-red">trade_price = 98</code>, <code class="c-red">trade_size = -1</code>.`
+    },
+    {
+      stage: "Bar 3 Close · Position Closed",
+      stageClass: "stage2",
+      dotClass: "",
+      activeRow: 3,
+      reads: [[3,"trade_price"], [3,"trade_size"]],
+      writes: [[3,"position"], [3,"avg_price"]],
+      writeClass: "hl-write",
+      revealedUpTo: () => true,
+      title: "7. Bar 3 closes — position flattened to 0",
+      body: `After the stop-loss exit, Bar 3 updates <code class="c-green">position = 0</code> and <code class="c-green">avg_price = NaN</code>. Every bar executes <strong>at most one trade</strong>, and all 12 columns of <code>BacktestDataFrame</code> are now complete.`
+    }
+  ];
+
+  let currentStep = 0;
+  let playTimer = null;
+
+  const tbody = document.getElementById("tableBody");
+  const dotsEl = document.getElementById("dots");
+  const stagePill = document.getElementById("stagePill");
+  const stepCounter = document.getElementById("stepCounter");
+  const capTitle = document.getElementById("capTitle");
+  const capBody = document.getElementById("capBody");
+  const btnPrev = document.getElementById("btnPrev");
+  const btnNext = document.getElementById("btnNext");
+  const btnPlay = document.getElementById("btnPlay");
+  const btnReset = document.getElementById("btnReset");
+
+  function hasPair(list, r, c) {
+    return list.some(([rr, cc]) => rr === r && cc === c);
+  }
+
+  function valueClass(col, val) {
+    if (val === "NaN") return "val-nan";
+    if (col === "signal" && val !== "NaN") return "val-sig";
+    if ((col === "trade_size" || col === "order_size" || col === "position") && val.startsWith("+")) return "val-pos";
+    if ((col === "trade_size" || col === "order_size" || col === "position") && val.startsWith("-")) return "val-neg";
+    if (col === "stop_price" && val !== "NaN") return "val-stop";
+    return "";
+  }
+
+  function render() {
+    const s = STEPS[currentStep];
+
+    // Stage pill
+    stagePill.textContent = s.stage;
+    stagePill.className = "stage-pill" + (s.stageClass ? " " + s.stageClass : "");
+    stepCounter.textContent = `${currentStep + 1} / ${STEPS.length}`;
+
+    // Buttons
+    btnPrev.disabled = currentStep === 0;
+    btnNext.disabled = currentStep === STEPS.length - 1;
+
+    // Table body
+    tbody.innerHTML = "";
+    ROWS.forEach((row, rIdx) => {
+      const tr = document.createElement("tr");
+      if (s.activeRow === rIdx) tr.className = "row-active";
+      COLS.forEach((col) => {
+        const td = document.createElement("td");
+        const val = row[col];
+        const revealed = s.revealedUpTo(rIdx, col);
+
+        if (col === "bar") td.classList.add("col-bar");
+        if (!revealed) {
+          td.textContent = "·";
+          td.classList.add("val-hidden");
+        } else {
+          td.textContent = val;
+          const vc = valueClass(col, val);
+          if (vc) td.classList.add(vc);
+        }
+
+        if (hasPair(s.reads, rIdx, col)) td.classList.add("hl-read");
+        if (hasPair(s.writes, rIdx, col)) td.classList.add(s.writeClass);
+
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+
+    // Dots
+    dotsEl.innerHTML = "";
+    STEPS.forEach((st, idx) => {
+      const b = document.createElement("button");
+      b.className = "dot" + (idx === currentStep ? ` active ${st.dotClass}` : "");
+      b.title = st.title;
+      b.addEventListener("click", () => {
+        stopPlay();
+        currentStep = idx;
+        render();
+      });
+      dotsEl.appendChild(b);
+    });
+
+    // Caption
+    capTitle.textContent = s.title;
+    capBody.innerHTML = s.body;
+  }
+
+  function stopPlay() {
+    if (playTimer) {
+      clearInterval(playTimer);
+      playTimer = null;
+    }
+    btnPlay.textContent = "▶ Play";
+  }
+
+  function togglePlay() {
+    if (playTimer) {
+      stopPlay();
+      return;
+    }
+    if (currentStep === STEPS.length - 1) {
+      currentStep = 0;
+      render();
+    }
+    btnPlay.textContent = "⏸ Pause";
+    playTimer = setInterval(() => {
+      if (currentStep < STEPS.length - 1) {
+        currentStep++;
+        render();
+      } else {
+        stopPlay();
+      }
+    }, 3200);
+  }
+
+  btnPrev.addEventListener("click", () => {
+    stopPlay();
+    if (currentStep > 0) { currentStep--; render(); }
+  });
+
+  btnNext.addEventListener("click", () => {
+    stopPlay();
+    if (currentStep < STEPS.length - 1) { currentStep++; render(); }
+  });
+
+  btnReset.addEventListener("click", () => {
+    stopPlay();
+    currentStep = 0;
+    render();
+  });
+
+  btnPlay.addEventListener("click", togglePlay);
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight") { stopPlay(); if (currentStep < STEPS.length - 1) { currentStep++; render(); } }
+    if (e.key === "ArrowLeft")  { stopPlay(); if (currentStep > 0) { currentStep--; render(); } }
+    if (e.key === " ")          { e.preventDefault(); togglePlay(); }
+  });
+
+  render();
+</script>
+</body>
+</html>

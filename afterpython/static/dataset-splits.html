@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>pfund — Dataset Splits</title>
+<style>
+  :root {
+    --bg: #11141B;
+    --surface: #161A23;
+    --surface-2: #1C212D;
+    --border: #262C3A;
+    --grid: #232937;
+    --text: #F0F2F4;
+    --text-2: #D4D7DD;
+    --muted: #7C8494;
+    --cyan: #38BDF8;
+    --cyan-bg: rgba(56, 189, 248, 0.16);
+    --cyan-bd: rgba(56, 189, 248, 0.55);
+    --amber: #F59E0B;
+    --amber-bg: rgba(245, 158, 11, 0.16);
+    --amber-bd: rgba(245, 158, 11, 0.55);
+    --green: #4CC38A;
+    --green-bg: rgba(76, 195, 138, 0.16);
+    --green-bd: rgba(76, 195, 138, 0.55);
+    --purple: #A78BFA;
+    --purple-bg: rgba(167, 139, 250, 0.16);
+    --purple-bd: rgba(167, 139, 250, 0.55);
+    --gap-color: #94A3B8;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 12px 14px;
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    background: var(--bg);
+    gap: 10px;
+  }
+
+  /* Top bar */
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+
+  .tab {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    user-select: none;
+    white-space: nowrap;
+  }
+
+  .tab:hover {
+    color: var(--text);
+    background: var(--surface-2);
+    border-color: #3A4358;
+  }
+
+  .tab.active {
+    color: var(--text);
+    background: rgba(56, 189, 248, 0.14);
+    border-color: var(--cyan);
+  }
+
+  /* Gap toggle */
+  .toggle-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 9px;
+    cursor: pointer;
+    user-select: none;
+    transition: opacity 0.15s, border-color 0.15s, color 0.15s;
+  }
+
+  .toggle-wrap:hover:not(.disabled) {
+    border-color: #3A4358;
+    color: var(--text-2);
+  }
+
+  .toggle-wrap.disabled {
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  .switch {
+    width: 26px;
+    height: 14px;
+    border-radius: 99px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    position: relative;
+    transition: background 0.18s, border-color 0.18s;
+  }
+
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 1.5px;
+    left: 2px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--muted);
+    transition: transform 0.18s, background 0.18s;
+  }
+
+  .toggle-wrap.on .switch {
+    background: var(--amber-bg);
+    border-color: var(--amber);
+  }
+
+  .toggle-wrap.on .switch::after {
+    transform: translateX(11px);
+    background: var(--amber);
+  }
+
+  .toggle-val {
+    font-weight: 700;
+    color: var(--text-2);
+  }
+
+  .toggle-wrap.on .toggle-val {
+    color: var(--amber);
+  }
+
+  /* Stage */
+  .stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    min-height: 0;
+    gap: 8px;
+  }
+
+  .stage-header {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: var(--muted);
+  }
+
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 3px;
+    border: 1px solid transparent;
+  }
+
+  .dot.train    { background: var(--cyan-bg);   border-color: var(--cyan); }
+  .dot.val      { background: var(--amber-bg);  border-color: var(--amber); }
+  .dot.trainval { background: var(--purple-bg); border-color: var(--purple); }
+  .dot.test     { background: var(--green-bg);  border-color: var(--green); }
+  .dot.gap {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(148, 163, 184, 0.35),
+      rgba(148, 163, 184, 0.35) 2px,
+      transparent 2px,
+      transparent 4px
+    );
+    border-color: rgba(148, 163, 184, 0.5);
+  }
+
+  .config-pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--text-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 2px 8px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  /* Timeline grid */
+  .timeline {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .bracket-row {
+    display: grid;
+    grid-template-columns: 70px 1fr;
+    align-items: end;
+    gap: 10px;
+  }
+
+  .time-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+    text-align: right;
+    padding-bottom: 2px;
+  }
+
+  .brackets {
+    display: flex;
+    width: 100%;
+    gap: 4px;
+  }
+
+  .bracket {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .bracket.tv {
+    flex: 90;
+    color: var(--purple);
+  }
+
+  .bracket.te {
+    flex: 10;
+    min-width: 72px;
+    color: var(--green);
+  }
+
+  .bracket-line {
+    width: 100%;
+    height: 6px;
+    margin-top: 2px;
+    border-top: 1.5px solid currentColor;
+    border-left: 1.5px solid currentColor;
+    border-right: 1.5px solid currentColor;
+    border-radius: 4px 4px 0 0;
+    opacity: 0.65;
+  }
+
+  .row {
+    display: grid;
+    grid-template-columns: 70px 1fr;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .row-label {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-2);
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .row.refit-row {
+    margin-top: 2px;
+    padding-top: 7px;
+    border-top: 1px dashed var(--border);
+  }
+
+  .row.refit-row .row-label {
+    color: var(--purple);
+  }
+
+  .track-wrap {
+    display: flex;
+    width: 100%;
+    gap: 4px;
+    height: 30px;
+  }
+
+  .trainval-track {
+    flex: 90;
+    position: relative;
+    background: var(--surface-2);
+    border: 1px solid var(--grid);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .test-track {
+    flex: 10;
+    min-width: 72px;
+    position: relative;
+    background: var(--surface-2);
+    border: 1px solid var(--grid);
+    border-radius: 6px;
+    overflow: hidden;
+  }
+
+  .seg {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    border-radius: 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    border: 1.5px solid transparent;
+    transition: left 0.25s ease, width 0.25s ease, filter 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+    user-select: none;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  .seg:hover {
+    filter: brightness(1.18);
+  }
+
+  .seg.selected {
+    box-shadow: 0 0 0 2px #F0F2F4;
+    z-index: 2;
+    filter: brightness(1.15);
+  }
+
+  .seg.train {
+    background: var(--cyan-bg);
+    border-color: var(--cyan-bd);
+    color: var(--cyan);
+  }
+
+  .seg.val {
+    background: var(--amber-bg);
+    border-color: var(--amber-bd);
+    color: var(--amber);
+  }
+
+  .seg.trainval {
+    background: var(--purple-bg);
+    border-color: var(--purple-bd);
+    color: var(--purple);
+  }
+
+  .seg.test {
+    background: var(--green-bg);
+    border-color: var(--green-bd);
+    color: var(--green);
+  }
+
+  .seg.test.sealed {
+    opacity: 0.42;
+    border-style: dashed;
+  }
+
+  .seg.test.sealed:hover,
+  .seg.test.sealed.selected {
+    opacity: 0.9;
+  }
+
+  .seg.gap {
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(148, 163, 184, 0.28),
+      rgba(148, 163, 184, 0.28) 3px,
+      rgba(148, 163, 184, 0.08) 3px,
+      rgba(148, 163, 184, 0.08) 6px
+    );
+    border-color: rgba(148, 163, 184, 0.45);
+    color: var(--text-2);
+    font-size: 9.5px;
+  }
+
+  /* Bottom caption bar */
+  .caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 12px;
+    min-height: 44px;
+  }
+
+  .caption-text {
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--text-2);
+  }
+
+  .caption-text strong {
+    color: var(--text);
+  }
+
+  .use-split-code {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--cyan);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 4px 9px;
+    border-radius: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .use-split-code.amber  { color: var(--amber); }
+  .use-split-code.purple { color: var(--purple); }
+  .use-split-code.green  { color: var(--green); }
+  .use-split-code.muted  { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Top Bar -->
+  <div class="topbar">
+    <div class="tabs" id="tabs">
+      <button class="tab active" data-mode="holdout">Holdout (70/20/10)</button>
+      <button class="tab" data-mode="expanding">Walk-Forward (Expanding)</button>
+      <button class="tab" data-mode="rolling">Walk-Forward (Rolling)</button>
+    </div>
+    <button class="toggle-wrap disabled" id="gapToggle" type="button" title="Toggle gap bars between train and val">
+      <span>gap</span>
+      <span class="switch"></span>
+      <span class="toggle-val" id="gapVal">0</span>
+    </button>
+  </div>
+
+  <!-- Visual Timeline Stage -->
+  <div class="stage">
+    <div class="stage-header">
+      <div class="legend">
+        <span class="legend-item"><span class="dot train"></span>train</span>
+        <span class="legend-item"><span class="dot val"></span>val</span>
+        <span class="legend-item"><span class="dot trainval"></span>trainval</span>
+        <span class="legend-item"><span class="dot test"></span>test</span>
+        <span class="legend-item" id="gapLegend" style="display:none;"><span class="dot gap"></span>gap</span>
+      </div>
+      <div class="config-pill" id="configPill"></div>
+    </div>
+
+    <div class="timeline" id="timeline"></div>
+  </div>
+
+  <!-- Bottom Inspector Bar -->
+  <div class="caption">
+    <div class="caption-text" id="captionText"></div>
+    <div class="use-split-code" id="useSplitCode"></div>
+  </div>
+</div>
+
+<script>
+  let currentMode = "holdout";
+  let useGap = false;
+  let selectedId = null;
+
+  const timelineEl = document.getElementById("timeline");
+  const configPill = document.getElementById("configPill");
+  const captionText = document.getElementById("captionText");
+  const useSplitCode = document.getElementById("useSplitCode");
+  const gapToggle = document.getElementById("gapToggle");
+  const gapVal = document.getElementById("gapVal");
+  const gapLegend = document.getElementById("gapLegend");
+
+  function buildSpec(mode, gapOn) {
+    if (mode === "holdout") {
+      return {
+        config: "dataset_splits=721  # 70/20/10",
+        rows: [
+          {
+            label: "Holdout",
+            refit: false,
+            tvSegs: [
+              {
+                id: "h-train",
+                kind: "train",
+                left: 0,
+                width: 77.78,
+                text: "train (70%)",
+                code: 'engine.use_split("train")',
+                color: "cyan",
+                desc: "<strong>train</strong> — Train your model or strategy on the first 70% of the date range, then call <strong>model.save()</strong>."
+              },
+              {
+                id: "h-val",
+                kind: "val",
+                left: 77.78,
+                width: 22.22,
+                text: "val (20%)",
+                code: 'engine.use_split("val")',
+                color: "amber",
+                desc: "<strong>val</strong> — Compare ideas and tune hyperparameters. Calling <strong>model.load()</strong> automatically loads the train model."
+              }
+            ],
+            testSeg: {
+              id: "h-test-sealed",
+              sealed: true,
+              text: "sealed",
+              code: 'engine.use_split("test")',
+              color: "green",
+              desc: "<strong>test (10%)</strong> — Kept sealed during development so it never influences model selection or parameter choices."
+            }
+          },
+          {
+            label: "Final",
+            refit: true,
+            tvSegs: [
+              {
+                id: "h-trainval",
+                kind: "trainval",
+                left: 0,
+                width: 100,
+                text: "trainval (90%)",
+                code: 'engine.use_split("trainval")',
+                color: "purple",
+                desc: "<strong>trainval</strong> — Once your setup is finalized, refit on all pre-test data (train + val) before final test evaluation."
+              }
+            ],
+            testSeg: {
+              id: "h-test",
+              sealed: false,
+              text: "test (10%)",
+              code: 'engine.use_split("test")',
+              color: "green",
+              desc: "<strong>test</strong> — Final out-of-sample check. Calling <strong>model.load()</strong> loads the trainval refit (or train if none exists)."
+            }
+          }
+        ]
+      };
+    }
+
+    const gapW = gapOn ? 5 : 0;
+    const isRolling = mode === "rolling";
+    const rows = [];
+
+    for (let k = 0; k < 3; k++) {
+      const valLeft = (k + 1) * 25;
+      const valWidth = 25;
+      const trainLeft = isRolling ? k * 25 : 0;
+      const trainEnd = valLeft - gapW;
+      const trainWidth = trainEnd - trainLeft;
+
+      const tvSegs = [
+        {
+          id: `${mode}-f${k}-train`,
+          kind: "train",
+          left: trainLeft,
+          width: trainWidth,
+          text: "train",
+          code: `engine.use_split("train", fold=${k})`,
+          color: "cyan",
+          desc: isRolling
+            ? `<strong>Fold ${k} · train (rolling)</strong> — Fixed-length training window slides forward. Call <strong>model.reset()</strong> before each fold.`
+            : `<strong>Fold ${k} · train (expanding)</strong> — Training history grows each fold. Call <strong>model.reset()</strong> before each fold.`
+        }
+      ];
+
+      if (gapOn) {
+        tvSegs.push({
+          id: `${mode}-f${k}-gap`,
+          kind: "gap",
+          left: trainEnd,
+          width: gapW,
+          text: "gap",
+          code: "WalkForward(gap=1)",
+          color: "muted",
+          desc: `<strong>Fold ${k} · gap</strong> — Skipped grid bars between train and val to prevent leakage from overlapping multi-bar targets.`
+        });
+      }
+
+      tvSegs.push({
+        id: `${mode}-f${k}-val`,
+        kind: "val",
+        left: valLeft,
+        width: valWidth,
+        text: "val",
+        code: `engine.use_split("val", fold=${k})`,
+        color: "amber",
+        desc: `<strong>Fold ${k} · val</strong> — Out-of-sample validation for Fold ${k}. Calling <strong>model.load()</strong> automatically loads Fold ${k}'s train model.`
+      });
+
+      rows.push({
+        label: `Fold ${k}`,
+        refit: false,
+        tvSegs,
+        testSeg: {
+          id: `${mode}-f${k}-test`,
+          sealed: true,
+          text: "sealed",
+          code: 'engine.use_split("test")',
+          color: "green",
+          desc: "<strong>test (10%)</strong> — Carved off first and kept sealed while cross-validating across all folds."
+        }
+      });
+    }
+
+    rows.push({
+      label: "Final",
+      refit: true,
+      tvSegs: [
+        {
+          id: `${mode}-trainval`,
+          kind: "trainval",
+          left: 0,
+          width: 100,
+          text: "trainval (90%)",
+          code: 'engine.use_split("trainval")',
+          color: "purple",
+          desc: "<strong>trainval</strong> — After cross-validation picks your final setup, call <strong>model.reset()</strong> and refit on all pre-test data."
+        }
+      ],
+      testSeg: {
+        id: `${mode}-test`,
+        sealed: false,
+        text: "test (10%)",
+        code: 'engine.use_split("test")',
+        color: "green",
+        desc: "<strong>test</strong> — Final out-of-sample evaluation. Calling <strong>model.load()</strong> automatically loads the trainval refit."
+      }
+    });
+
+    const wfArgs = [
+      "n_splits=3",
+      isRolling ? "max_train_size=..." : null,
+      gapOn ? "gap=1" : null
+    ].filter(Boolean).join(", ");
+
+    return {
+      config: `{"test": 0.1, "folds": pf.WalkForward(${wfArgs})}`,
+      rows
+    };
+  }
+
+  function render() {
+    const isCV = currentMode !== "holdout";
+    gapToggle.classList.toggle("disabled", !isCV);
+    gapToggle.classList.toggle("on", isCV && useGap);
+    gapVal.textContent = isCV && useGap ? "1" : "0";
+    gapLegend.style.display = isCV && useGap ? "flex" : "none";
+
+    document.querySelectorAll(".tab").forEach(btn => {
+      btn.classList.toggle("active", btn.dataset.mode === currentMode);
+    });
+
+    const spec = buildSpec(currentMode, isCV && useGap);
+    configPill.textContent = spec.config;
+
+    const allSegs = new Map();
+    spec.rows.forEach(r => {
+      r.tvSegs.forEach(s => allSegs.set(s.id, s));
+      allSegs.set(r.testSeg.id, r.testSeg);
+    });
+
+    if (!selectedId || !allSegs.has(selectedId)) {
+      selectedId = spec.rows[0].tvSegs[0].id;
+    }
+
+    let html = `
+      <div class="bracket-row">
+        <div class="time-label">Time ──▶</div>
+        <div class="brackets">
+          <div class="bracket tv"><span>trainval (90%)</span><div class="bracket-line"></div></div>
+          <div class="bracket te"><span>test (10%)</span><div class="bracket-line"></div></div>
+        </div>
+      </div>
+    `;
+
+    spec.rows.forEach(row => {
+      const tvHtml = row.tvSegs.map(seg => {
+        const sel = seg.id === selectedId ? " selected" : "";
+        return `<div class="seg ${seg.kind}${sel}" data-id="${seg.id}" style="left:calc(${seg.left}% + 2px);width:calc(${seg.width}% - 4px);">${seg.text}</div>`;
+      }).join("");
+
+      const t = row.testSeg;
+      const tSel = t.id === selectedId ? " selected" : "";
+      const tSealed = t.sealed ? " sealed" : "";
+
+      html += `
+        <div class="row${row.refit ? " refit-row" : ""}">
+          <div class="row-label">${row.label}</div>
+          <div class="track-wrap">
+            <div class="trainval-track">${tvHtml}</div>
+            <div class="test-track">
+              <div class="seg test${tSealed}${tSel}" data-id="${t.id}" style="left:2px;width:calc(100% - 4px);">${t.text}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    });
+
+    timelineEl.innerHTML = html;
+
+    const active = allSegs.get(selectedId);
+    captionText.innerHTML = active.desc;
+    useSplitCode.textContent = active.code;
+    useSplitCode.className = `use-split-code ${active.color || ""}`;
+  }
+
+  document.getElementById("tabs").addEventListener("click", (e) => {
+    const btn = e.target.closest(".tab");
+    if (!btn) return;
+    currentMode = btn.dataset.mode;
+    selectedId = null;
+    render();
+  });
+
+  gapToggle.addEventListener("click", () => {
+    if (currentMode === "holdout") return;
+    useGap = !useGap;
+    render();
+  });
+
+  timelineEl.addEventListener("click", (e) => {
+    const seg = e.target.closest(".seg");
+    if (!seg) return;
+    selectedId = seg.dataset.id;
+    render();
+  });
+
+  render();
+</script>
+</body>
+</html>
