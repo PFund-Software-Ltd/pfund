@@ -197,6 +197,8 @@ tests/data/
 # AfterPython website rules
 **/_build/
 **/__marimo__/
+# molab shows this notebook's outputs from its session file. Generate it only from the sample data, never from a real backtest
+!src/pfund/hub/notebooks/pfund_official/__marimo__/
 !afterpython/_website/src/lib/
 afterpython/_website.backup/
 

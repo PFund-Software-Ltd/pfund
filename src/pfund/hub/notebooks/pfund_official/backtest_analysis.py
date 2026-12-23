@@ -2,22 +2,14 @@
 # requires-python = ">=3.13"
 # dependencies = [
 #     "marimo==0.26.1",
-#     "pfund",
-#     "pfeed",
-#     "pfund-kit",
-#     "pfund-plot",
-#     "pfund-blocks",
+#     "pfund==0.0.27",
+#     "pfeed==0.0.27",
+#     "pfund-kit==0.1.27",
+#     "pfund-blocks==0.0.8",
 #     "jquantstats==0.13.2",
 #     "polars==2.2.0",
 #     "duckdb==2.0.1",
 # ]
-#
-# [tool.uv.sources]
-# pfund = { path = "/Users/stephenyau/pfund.ai/pfund", editable = true }
-# pfeed = { path = "/Users/stephenyau/pfund.ai/pfeed", editable = true }
-# pfund-kit = { path = "/Users/stephenyau/pfund.ai/pfund-kit", editable = true }
-# pfund-plot = { path = "/Users/stephenyau/pfund.ai/pfund-plot", editable = true }
-# pfund-blocks = { path = "/Users/stephenyau/pfund.ai/pfund-blocks", editable = true }
 #
 # # all required, build them from the strategy with pf.hub.get_backtest_params(strategy)
 # [tool.pfund.parameters]
@@ -48,7 +40,46 @@ with app.setup:
 
     # parameters passed by pf.analyze(), declared in [tool.pfund.parameters] in the header above;
     # empty when the notebook is imported instead of run by marimo
-    params = pf.hub.load_params(__file__)
+    #
+    # Opened with no parameters at all, e.g. on molab, the notebook shows a made-up sample backtest.
+    # Anything passed means a real backtest: load_params() raises if a parameter is missing,
+    # and a real backtest that fails to load must never fall back to the sample.
+    is_sample = mo.running_in_notebook() and not any(name for name, _ in mo.cli_args().items())
+    params = {} if is_sample else pf.hub.load_params(__file__)
+
+
+@app.cell(hide_code=True)
+def _():
+    if is_sample:
+        # the badge stays on screen while scrolling, the info box explains it;
+        # the css keeps the other cells from covering the badge in marimo's editor
+        _output = mo.Html("""
+        <style>:is(.marimo-cell, .group\\/column):has(.pfund-sample-badge) { z-index: 20 !important; }</style>
+        <div class="pfund-sample-badge" style="position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:1000; pointer-events:none;
+                    padding:4px 16px; border-radius:999px; background:#b45309; color:white;
+                    font:700 13px sans-serif; letter-spacing:.08em; box-shadow:0 2px 8px rgba(0,0,0,.3);">
+            ⚠ SAMPLE DATA
+        </div>
+        <div style="border:1px solid #bfdbfe; border-left:5px solid #3b82f6; border-radius:8px; padding:16px 20px;
+                    background:#eff6ff; color:#1f2937; font-family:sans-serif;">
+            <div style="font-size:22px; font-weight:800; color:#1e3a8a;">pfund’s Default Backtest Template</div>
+            <div style="margin-top:8px; font-weight:700; color:#b45309;">⚠ All results in this notebook are based on sample data.</div>
+            <ul style="margin:8px 0; padding-left:20px; list-style:disc; line-height:1.6;">
+                <li><b>What is this?</b> pfund uses notebook templates to analyze backtest results. This is the official default backtest template that shows you what your backtest analysis will look like if you run your own backtest.</li>
+                <li><b>How does it work?</b> Run your backtest with pfund, then add one line of code to open this notebook with your results. Backtesting and analysis are separate by design.</li>
+                <li><b>Want to analyze your own strategy?</b> Get started with
+                    <a href="https://github.com/PFund-Software-Ltd/pfund" target="_blank" style="color:#1d4ed8; text-decoration:underline;">pfund on GitHub</a>.</li>
+                <li><b>Want to share your own backtest analysis?</b> Turn it into a template and open a pull request to share it with the community. See the
+                    <a href="https://pfund.pfund.ai/doc/contributing" target="_blank" style="color:#1d4ed8; text-decoration:underline;">contributing guide</a>.</li>
+            </ul>
+        </div>
+        """)
+    else:
+        _output = mo.md(
+            f"**Your backtest:** `{params['strategy']}`, project `{params['project']}`, run `{params['run']}`, "
+            f"split `{params['split']}`, `{params['mode']}`"
+        )
+    _output
 
 
 @app.function
@@ -143,6 +174,19 @@ def load_pnl_terms(params) -> dict[str, PnlTerms]:
 
 
 @app.function(hide_code=True)
+def load_sample() -> tuple[pl.DataFrame, dict[str, PnlTerms]]:
+    """Read the made-up backtest df shown when no parameters are passed, with its contract terms."""
+    filename = "sample_backtest.parquet"
+    path = Path(__file__).parent / "../../samples" / filename
+    # the samples folder isn't there when the notebook is copied or opened from GitHub
+    source = path if path.is_file() else (
+        "https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/"
+        f"src/pfund/hub/samples/{filename}"
+    )
+    return pl.read_parquet(source), {"SAMPLE_BTC_USDT_PERPETUAL": PnlTerms(1.0, "USDT", False)}
+
+
+@app.function(hide_code=True)
 def backtest_groups(df: pl.DataFrame, terms: dict[str, PnlTerms]) -> dict[str, pl.DataFrame]:
     """Select configured products and validate each product's fills on its own bars."""
     groups = {}
@@ -199,52 +243,10 @@ def backtest_groups(df: pl.DataFrame, terms: dict[str, PnlTerms]) -> dict[str, p
 
 
 @app.function(hide_code=True)
-def compute_product_pnl(
-    df: pl.DataFrame, terms: dict[str, PnlTerms], *,
-    slippage_bps: float = 0, trading_fee_bps: float = 0,
-) -> pl.DataFrame:
-    """Return per-bar settlement PnL after additional slippage and fees on each fill."""
-    if not 0 <= slippage_bps < 10_000 or not 0 <= trading_fee_bps < 10_000:
-        raise ValueError("Slippage and trading fee must each be between 0 and 10,000 bps (exclusive upper bound).")
-    slippage = slippage_bps / 10_000
-    fee_rate = trading_fee_bps / 10_000
-    product_pnls = []
-    for product, sub_df in backtest_groups(df, terms).items():
-        contract = terms[product]
-        previous_position = pl.col("position").shift(1, fill_value=0)
-        size = pl.col("trade_size").fill_nan(0).fill_null(0)
-        price, close = pl.col("trade_price"), pl.col("close")
-
-        # Keep the recorded fills and quantities, paying more on buys and receiving less on sells.
-        price = price + size.sign() * price.abs() * slippage
-
-        # Inverse futures earn multiplier * (1/entry - 1/exit) per long contract.
-        # Inverse options already quote their premiums in the settlement currency.
-        if contract.inverse_future:
-            close = -1.0 / close
-            price = -1.0 / price
-
-        holding_pnl = previous_position * close.diff().fill_null(0)
-        fill_pnl = pl.when(size != 0).then(size * (close - price)).otherwise(0)
-        # After the inverse transform, abs(price) is settlement units per unit of face value.
-        fee = pl.when(size != 0).then((size * price).abs() * fee_rate).otherwise(0)
-        pnl = contract.multiplier * (holding_pnl + fill_pnl - fee)
-        product_pnls.append(
-            sub_df.select(
-                "date", "product", "resolution",
-                pl.lit(contract.settlement_currency).alias("pnl_currency"),
-                pnl.alias("pnl"),
-            )
-        )
-
-    return pl.concat(product_pnls)
-
-
-@app.function(hide_code=True)
 def compute_daily_returns(
     bars: pl.DataFrame, aum: float, reporting_currency: str,
 ) -> pl.DataFrame:
-    """Sum in settlement currency before day-end FX conversion, as in the original report."""
+    """Sum in settlement currency before day-end FX conversion."""
     from pfund_kit.utils.fx import get_fx_rates
 
     daily = bars.group_by(pl.col("date").dt.date(), "pnl_currency").agg(pl.col("pnl").sum())
@@ -260,7 +262,7 @@ def compute_daily_returns(
     return daily.select("date", (pl.col("pnl") / opening).alias("returns")).rechunk()
 
 
-@app.class_definition
+@app.class_definition(hide_code=True)
 @dataclass(frozen=True)
 class BacktestContext:
     bars: dict[str, pl.DataFrame]
@@ -270,17 +272,103 @@ class BacktestContext:
     fee_rate: float
 
 
-@app.class_definition
+@app.cell(hide_code=True)
+def _():
+    mo.accordion({"Deep dive: how does this report calculate PnL from actual fills?": mo.md(r"""
+    This report uses [jquantstats](https://github.com/jebel-quant/jquantstats), an open-source Python library for
+    portfolio analytics. Its `Portfolio` class derives everything from the profit and loss (PnL) of each bar:
+    PnL → net asset value (NAV) → returns → metrics and charts. We replace only its PnL calculation (`profits`),
+    so the rest of jquantstats works on the PnL of the actual backtest.
+
+    **The problem:** jquantstats computes PnL as `previous_position * (close - previous_close)`. It takes one price
+    per bar, so it assumes every trade is executed at the closing price. In a pfund backtest, each trade (fill)
+    has its own execution price, `trade_price`.
+
+    **The trick: merge `trade_price` and `close` into one price series.**
+
+    ```
+    jq_price = trade_price if the bar has a trade, else close
+    raw      = previous_position * (jq_price - previous_jq_price)
+    ```
+
+    **The correction:** `raw` alone is wrong on a bar with a trade. The bar's PnL should value the position
+    at the close, but `raw` stops at the fill price, so it misses the move from the fill to the close.
+    `adjustment` adds that missing move.
+
+    On the next bar, `raw` starts from the previous fill price, so it includes that same move again.
+    Subtracting `previous_adjustment` removes the duplicate.
+
+    ```
+    adjustment = position * (close - jq_price)
+    pnl        = raw + adjustment - previous_adjustment
+    ```
+
+    **Example:** start flat and buy 1 at 100.
+
+    | Bar | trade_price | close | jq_price | raw | adjustment | previous_adjustment | pnl |
+    |---|---|---|---|---|---|---|---|
+    | 1 | 100 | 103 | 100 | 0 | 3 | 0 | **3** |
+    | 2 | – | 105 | 105 | 5 | 0 | 3 | **2** |
+
+    The total is 5 = 105 - 100, and each bar is valued at its close.
+
+    **Same as the standard PnL formula:** PnL is usually calculated by splitting each bar into two parts:
+
+    ```
+    holding PnL = previous_position * (close - previous_close)   # what you already held
+    fill PnL    = trade_size * (close - trade_price)             # what you traded on this bar
+    ```
+
+    Our formula looks different but gives the same number. Write out its three terms:
+
+    ```
+    pnl = previous_position * (jq_price - previous_jq_price)     # raw
+        + position * (close - jq_price)                          # adjustment
+        - previous_position * (previous_close - previous_jq_price)  # previous_adjustment
+    ```
+
+    `previous_jq_price` cancels out, and the rest rearranges to:
+
+    ```
+    pnl = previous_position * (close - previous_close)           # holding PnL
+        + (position - previous_position) * (close - jq_price)    # fill PnL
+    ```
+
+    The second line is the fill PnL because the change in position is what you traded (`trade_size`),
+    and `jq_price` is `trade_price` on a bar with a trade. Without a trade, the change is 0, so the line is 0.
+
+    If the position ever changed by something other than `trade_size`, the two formulas would disagree.
+    The report checks every bar for this and raises an error (see `backtest_groups()`).
+
+    **Other details:**
+
+    - **Slippage** is applied to `trade_price` before merging.
+    - **Fees** are subtracted from `pnl`.
+    - **Inverse futures** use `-1 / price` in place of each price.
+    - **The contract multiplier** scales the result.
+
+    **Tilt and timing:** jquantstats also splits the PnL into *tilt* (holding the average exposure the whole time)
+    and *timing* (deviating from that average). It does this by creating two extra portfolios, passing them only
+    prices and positions, so they would lose the execution prices and exchange rates. `from_backtest()` therefore
+    creates a subclass for each run, `PortfolioWithContext`, that carries this information. The extra portfolios are
+    created from the same subclass, so they can compute their PnL the same way, but without slippage and fees.
+    """)})
+
+
+@app.class_definition(hide_code=True)
 @dataclass(frozen=True, kw_only=True)
 class Portfolio(jq.Portfolio):
-    """Preserve bar-level marks and use PFund fills to calculate per-product PnL."""
+    """Preserve bar-level marks and use pfund fills to calculate per-product PnL."""
 
     context: ClassVar[BacktestContext]
-    actual: bool = False  # jq constructs attribution portfolios without the original fills.
+    # True: the real backtest, using its recorded positions and including slippage and fees.
+    # False: a portfolio created by jq (tilt, timing), using hypothetical positions without costs.
+    # Defaults to False because jq doesn't know this field and never sets it.
+    actual: bool = False
 
     def __post_init__(self):
         if not hasattr(type(self), "context"):
-            raise NotImplementedError("Use Portfolio.from_backtest() to supply PFund fills and FX rates.")
+            raise NotImplementedError("Use Portfolio.from_backtest() to supply pfund fills and FX rates.")
         super().__post_init__()
 
     @classmethod
@@ -312,10 +400,10 @@ class Portfolio(jq.Portfolio):
 
         # jq rebuilds tilt and timing via type(self).from_cash_position().
         # Scope the shared context to this run, including after the UI changes.
-        class RunPortfolio(cls):
+        class PortfolioWithContext(cls):
             context = BacktestContext(bars, terms, fx, slippage_bps / 10_000, trading_fee_bps / 10_000)
 
-        portfolio = RunPortfolio(
+        portfolio = PortfolioWithContext(
             prices=prices, cashposition=cash, aum=aum, compounding=True, actual=True,
         )
         nav = portfolio.nav_accumulated
@@ -376,10 +464,10 @@ class Portfolio(jq.Portfolio):
         ))
 
     def lag(self, n):
-        raise NotImplementedError("Simulate execution delays in the PFund backtest.")
+        raise NotImplementedError("Simulate execution delays in the pfund backtest.")
 
     def _unsupported(self, *args, **kwargs):
-        raise NotImplementedError("This jq calculation has not been verified for PFund backtests.")
+        raise NotImplementedError("This jq calculation has not been verified for pfund backtests.")
 
     smoothed_holding = truncate = correlation = _unsupported
     turnover_summary = cost_adjusted_returns = trading_cost_impact = deduct_management_fee = _unsupported
@@ -389,7 +477,10 @@ class Portfolio(jq.Portfolio):
 
 @app.cell(hide_code=True)
 def _():
-    all_chunks = load_df(params)
+    if is_sample:
+        all_chunks, terms = load_sample()
+    else:
+        all_chunks, terms = load_df(params), load_pnl_terms(params)
     _chunks = all_chunks["chunk_num"].unique().sort().to_list()
     mo.stop(not _chunks or None in _chunks, mo.md("Expected backtest rows with chunk numbers."))
     chunk_num = mo.ui.dropdown(
@@ -437,6 +528,7 @@ def _():
         reporting_currency,
         show_chunk,
         slippage_bps,
+        terms,
         trading_fee_bps,
     )
 
@@ -494,8 +586,7 @@ def _(all_chunks, aum, chunk_num, slippage_bps, trading_fee_bps):
 
 
 @app.cell
-def _(aum, df, reporting_currency, slippage_bps, trading_fee_bps):
-    terms = load_pnl_terms(params)
+def _(aum, df, reporting_currency, slippage_bps, terms, trading_fee_bps):
     portfolio = Portfolio.from_backtest(
         df, terms,
         aum=aum.value,
@@ -503,7 +594,7 @@ def _(aum, df, reporting_currency, slippage_bps, trading_fee_bps):
         slippage_bps=slippage_bps.value,
         trading_fee_bps=trading_fee_bps.value,
     )
-    return portfolio, terms
+    return (portfolio,)
 
 
 @app.cell
@@ -520,66 +611,10 @@ def _(portfolio, reporting_currency):
         periods_per_year=365,
         # rf=risk_free_rate_pct.value / 100,
     )
+    if is_sample:
+        # the label stays with the table when it is copied or downloaded
+        metrics = metrics.rename({"returns": "returns (SAMPLE DATA)"})
     metrics
-    return daily_returns, metrics
-
-
-@app.cell
-def _(aum, df, reporting_currency, slippage_bps, terms, trading_fee_bps):
-    # Original Data route for comparison: holding PnL + fill PnL - fees.
-    original_bars = compute_product_pnl(
-        df, terms, slippage_bps=slippage_bps.value, trading_fee_bps=trading_fee_bps.value,
-    )
-    original_returns = compute_daily_returns(original_bars, aum.value, reporting_currency.value)
-    original_data = jq.Data.from_returns(original_returns)
-    original_metrics = original_data.reports.metrics(mode="full", periods_per_year=365)
-    return original_bars, original_metrics, original_returns
-
-
-@app.cell
-def _(original_bars, portfolio, reporting_currency):
-    # Independently check the inherited profits -> returns -> data path at bar frequency.
-    from pfund_kit.utils.fx import get_fx_rates as _get_fx_rates
-
-    _converted = []
-    for (_ccy,), _group in original_bars.partition_by("pnl_currency", as_dict=True).items():
-        _days = _group["date"].dt.date()
-        _rates = _get_fx_rates(_ccy, reporting_currency.value, _days.min(), _days.max())
-        _converted.append(_group.select(
-            "date", (pl.col("pnl") * _days.replace_strict(_rates)).alias("pnl"),
-        ))
-    _total = pl.concat(_converted).group_by("date").agg(pl.col("pnl").sum()).sort("date")
-    _nav = portfolio.aum + _total["pnl"].cum_sum()
-    _returns = (_total["pnl"] / _nav.shift(1, fill_value=portfolio.aum)).alias("returns")
-    # Use jq's native index/returns constructor to preserve the portfolio's summation order.
-    _reference = jq.Data(index=_total.select("date"), returns=_returns.to_frame())
-    bar_returns_match = _reference.all.equals(portfolio.data.all)
-    _periods = portfolio.stats.periods_per_year
-    _expected = _reference.reports.metrics(mode="full", periods_per_year=_periods)
-    _actual = portfolio.data.reports.metrics(mode="full", periods_per_year=_periods)
-    bar_metrics_match = _expected.equals(_actual)
-    return bar_metrics_match, bar_returns_match
-
-
-@app.cell
-def _(bar_metrics_match, bar_returns_match, daily_returns, metrics, original_metrics, original_returns):
-    comparison = (
-        original_metrics.rename({"returns": "Original Data"})
-        .join(metrics.rename({"returns": "Portfolio"}), on="Metric", how="full",
-              coalesce=True, validate="1:1", maintain_order="left_right")
-        .with_columns(pl.col("Original Data").eq_missing(pl.col("Portfolio")).alias("Exact match"))
-    )
-    _matches = comparison["Exact match"].sum()
-    mo.vstack([
-        mo.md(
-            f"**Bar returns match exactly** — {bar_returns_match}  \n"
-            f"**Bar metrics match exactly** — {bar_metrics_match}  \n"
-            f"**Daily returns match exactly** — {daily_returns.equals(original_returns)}  \n"
-            f"**Identical daily report rows** — {_matches} of {comparison.height}"
-        ),
-        mo.ui.table(comparison),
-    ])
-    return (comparison,)
 
 
 @app.cell(column=1)

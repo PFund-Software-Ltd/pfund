@@ -75,7 +75,7 @@ project:
     - file: supported.md
     - file: commands.md
     - file: config.md
-    # - file: CONTRIBUTING.md
+    - file: CONTRIBUTING.md
 site:
   template: book-theme
   # options:
