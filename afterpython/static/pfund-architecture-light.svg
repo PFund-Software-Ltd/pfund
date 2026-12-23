@@ -134,11 +134,28 @@
         50%      { stroke-opacity: 1; }
       }
       .backtest-loop {
-        stroke-dasharray: 26 78;
-        animation: borderRace 0.01s linear infinite;
+        stroke-dasharray: 90 118;
+        animation: borderRaceTrail 0.18s linear infinite;
       }
-      @keyframes borderRace {
-        to { stroke-dashoffset: -104; }
+      .backtest-loop-mid {
+        stroke-dasharray: 44 164;
+        animation: borderRaceMid 0.18s linear infinite;
+      }
+      .backtest-loop-head {
+        stroke-dasharray: 14 194;
+        animation: borderRaceHead 0.18s linear infinite;
+      }
+      @keyframes borderRaceTrail {
+        from { stroke-dashoffset: 0; }
+        to   { stroke-dashoffset: -208; }
+      }
+      @keyframes borderRaceMid {
+        from { stroke-dashoffset: -46; }
+        to   { stroke-dashoffset: -254; }
+      }
+      @keyframes borderRaceHead {
+        from { stroke-dashoffset: -76; }
+        to   { stroke-dashoffset: -284; }
       }
       .equity-pulse {
         stroke-dasharray: 52 340;
@@ -162,10 +179,10 @@
       }
 
       @media (prefers-reduced-motion: reduce) {
-        .flow-line, .flow-line-dag, .flow-line-down, .flow-line-left, .pulse-1, .pulse-2, .pulse-dag-1, .pulse-dag-2, .ray-float-1, .ray-float-2, .ray-float-3, .ray-plume-1, .ray-plume-2, .ray-plume-3, .ray-spark-1, .ray-spark-2, .ray-spark-3, .ray-core-glow, .pulse-down, .pulse-left, .pulse-left-2, .pulse-up, .dot-1, .dot-2, .dot-3, .hero-glow, .numba-glow, .backtest-loop, .equity-pulse, .live-ring {
+        .flow-line, .flow-line-dag, .flow-line-down, .flow-line-left, .pulse-1, .pulse-2, .pulse-dag-1, .pulse-dag-2, .ray-float-1, .ray-float-2, .ray-float-3, .ray-plume-1, .ray-plume-2, .ray-plume-3, .ray-spark-1, .ray-spark-2, .ray-spark-3, .ray-core-glow, .pulse-down, .pulse-left, .pulse-left-2, .pulse-up, .dot-1, .dot-2, .dot-3, .hero-glow, .numba-glow, .backtest-loop, .backtest-loop-mid, .backtest-loop-head, .equity-pulse, .live-ring {
           animation: none !important;
         }
-        .pulse-1, .pulse-2, .pulse-dag-1, .pulse-dag-2, .ray-spark-1, .ray-spark-2, .ray-spark-3, .pulse-down, .pulse-left, .pulse-left-2, .pulse-up, .backtest-loop, .equity-pulse, .live-ring { opacity: 0; }
+        .pulse-1, .pulse-2, .pulse-dag-1, .pulse-dag-2, .ray-spark-1, .ray-spark-2, .ray-spark-3, .pulse-down, .pulse-left, .pulse-left-2, .pulse-up, .backtest-loop, .backtest-loop-mid, .backtest-loop-head, .equity-pulse, .live-ring { opacity: 0; }
       }
     </style>
 
@@ -338,7 +355,9 @@
     <circle cx="567" cy="205" r="2.1" fill="#0369A1" filter="url(#glowLight)" class="pulse-left"/>
 
     <rect x="456" y="192" width="84" height="26" rx="7" fill="#EBF0FE" stroke="#9AB5F9" stroke-width="1"/>
-    <rect x="456" y="192" width="84" height="26" rx="7" fill="none" stroke="#0284C7" stroke-width="1.7" stroke-linecap="round" filter="url(#glowLight)" class="backtest-loop"/>
+    <rect x="456" y="192" width="84" height="26" rx="7" fill="none" stroke="#0284C7" stroke-opacity="0.24" stroke-width="2.4" stroke-linecap="round" class="backtest-loop"/>
+    <rect x="456" y="192" width="84" height="26" rx="7" fill="none" stroke="#0284C7" stroke-opacity="0.72" stroke-width="2.6" stroke-linecap="round" class="backtest-loop-mid"/>
+    <rect x="456" y="192" width="84" height="26" rx="7" fill="none" stroke="#0369A1" stroke-width="3" stroke-linecap="round" class="backtest-loop-head"/>
     <text x="498" y="209" text-anchor="middle" class="dag-text">Backtest</text>
 
     <!-- Leftward connector: Backtest -> Analysis -->
