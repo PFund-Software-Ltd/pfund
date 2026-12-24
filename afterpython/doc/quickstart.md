@@ -59,6 +59,25 @@ strategy.save_df()
 Coming from [vectorbt](https://github.com/polakowo/vectorbt)? `pfund`'s vectorized backtesting is tested for parity against `vectorbt` (see our [parity test suite](https://github.com/PFund-Software-Ltd/pfund/blob/main/tests/parity/test_strategy_backtest_vs_vectorbt.py)) — check out [Migrating from vectorbt](migration_guides/migrating_from_vectorbt.md).
 ```
 
+### Backtest Analysis
+
+> **Backtest once. Analyze it with templates from other traders.** Each template can analyze your backtest in a different way, and the official one is just the default analysis.
+
+Templates are [marimo](https://marimo.io/) notebooks. Start with the official one, or [share your own](CONTRIBUTING.md):
+
+```python
+# the official template takes your strategy directly
+pf.analyze(pf.Template("pfund_official/backtest_analysis", strategy))
+
+# templates from other traders take parameters
+params = pf.hub.get_backtest_params(strategy)
+pf.analyze(pf.Template("path/to/their_template.py", params))
+```
+
+Click the image to see the official template with sample data:
+
+[![pfund's default backtest template, showing sample data](https://pfund.pfund.ai/backtest-analysis.png)](https://pfund.pfund.ai/backtest-analysis.html)
+
 ---
 
 ## 2. Live Trading (Work In Progress)
