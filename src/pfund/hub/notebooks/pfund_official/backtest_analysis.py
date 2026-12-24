@@ -35,7 +35,7 @@ with app.setup:
     from dataclasses import dataclass, replace
     from pathlib import Path
     from functools import cached_property
-    from typing import ClassVar, NamedTuple
+    from typing import ClassVar, NamedTuple, cast
 
     import marimo as mo
     import jquantstats as jq
@@ -48,7 +48,12 @@ with app.setup:
     # Opened with no parameters at all, e.g. on molab, the notebook shows a made-up sample backtest.
     # Anything passed means a real backtest: load_params() raises if a parameter is missing,
     # and a real backtest that fails to load must never fall back to the sample.
-    is_sample = mo.running_in_notebook() and not any(name for name, _ in mo.cli_args().items())
+    #
+    # The one exception is --sample, for internal use: it picks another sample, see load_sample(). It must be passed alone.
+    cli_args = {name: value for name, value in mo.cli_args().items() if name} if mo.running_in_notebook() else {}
+    is_sample = mo.running_in_notebook() and not cli_args.keys() - {"sample"}
+    if "sample" in cli_args and not is_sample:
+        raise ValueError("--sample can't be combined with the parameters of a real backtest.")
     params = {} if is_sample else pf.hub.load_params(__file__)
 
 
@@ -197,16 +202,33 @@ def load_pnl_terms(params) -> dict[str, PnlTerms]:
 
 
 @app.function(hide_code=True)
-def load_sample() -> tuple[pl.DataFrame, dict[str, PnlTerms]]:
-    """Read the made-up backtest df shown when no parameters are passed, with its contract terms."""
+def load_sample(name: str | None = None) -> tuple[pl.DataFrame, dict[str, PnlTerms]]:
+    """Read the made-up backtest df shown when no parameters are passed, with its contract terms.
+
+    Args:
+        name: a file in the samples folder, e.g. "sample_backtest_multi_product", or any part of its name that
+            matches only that file, e.g. "multi_product". An exact name wins. Defaults to "sample_backtest".
+    """
     filename = "sample_backtest.parquet"
-    path = Path(__file__).parent / "../../samples" / filename
+    folder = Path(__file__).parent / "../../samples"
+    if name is not None:
+        stems = sorted(path.stem for path in folder.glob("*.parquet"))
+        wanted = str(name).removesuffix(".parquet")
+        matches = [wanted] if wanted in stems else [stem for stem in stems if wanted in stem]
+        if not wanted or len(matches) != 1:
+            raise ValueError(f"--sample {name!r} should match exactly one sample, got {matches}. Samples: {stems}")
+        filename = f"{matches[0]}.parquet"
+    path = folder / filename
     # the samples folder isn't there when the notebook is copied or opened from GitHub
     source = path if path.is_file() else (
         "https://raw.githubusercontent.com/PFund-Software-Ltd/pfund/main/"
         f"src/pfund/hub/samples/{filename}"
     )
-    return pl.read_parquet(source), {"SAMPLE_BTC_USDT_PERPETUAL": PnlTerms(1.0, "USDT", False)}
+    return pl.read_parquet(source), {
+        "SAMPLE_BTC_USDT_PERPETUAL": PnlTerms(1.0, "USDT", False),
+        "SAMPLE_ETH_USD_INVERSE_PERPETUAL": PnlTerms(10.0, "ETH", True),
+        "SAMPLE_MES_USD_FUTURE": PnlTerms(5.0, "USD", False),
+    }
 
 
 @app.function(hide_code=True)
@@ -398,6 +420,24 @@ def compute_daily_returns(
     opening = aum + daily["pnl"].cum_sum().shift(1, fill_value=0)
     # Keep daily returns contiguous so splitting the first row off doesn't change sums.
     return daily.select("date", (pl.col("pnl") / opening).alias("returns")).rechunk()
+
+
+@app.function(hide_code=True)
+def compute_returns_by_product(pnls: pl.DataFrame, aum: float, reporting_currency: str) -> pl.DataFrame:
+    """Daily returns of the total and of each product, one column each. Null on days without a bar.
+
+    Each product is measured against the whole initial AUM, as if it were the only one traded,
+    so the products' cumulative returns add up to the total's.
+    """
+    returns = compute_daily_returns(pnls, aum, reporting_currency).rename({"returns": "Total"})
+    for (product,), group in sorted(pnls.partition_by("product", as_dict=True).items()):
+        daily = compute_daily_returns(group, aum, reporting_currency)
+        # the total can survive a loss that wipes out one product's own equity
+        if ((1 + daily["returns"]).cum_prod() <= 0).any():
+            raise ValueError(f"{product} alone lost more than the initial AUM, so its returns can't be calculated.")
+        returns = returns.join(daily.rename({"returns": product}), on="date", how="left")
+    # days without a bar stay null, e.g. weekends, or before a product's first bar
+    return returns
 
 
 @app.class_definition(hide_code=True)
@@ -633,7 +673,7 @@ class Portfolio(jq.Portfolio):
 @app.cell(hide_code=True)
 def _():
     if is_sample:
-        all_chunks, terms = load_sample()
+        all_chunks, terms = load_sample(cast("str | None", cli_args.get("sample")))
     else:
         all_chunks, terms = load_df(params), load_pnl_terms(params)
     _chunks = all_chunks["chunk_num"].unique().sort().to_list()
@@ -665,14 +705,18 @@ def _():
         value="USD", allow_select_none=False, label="**Reporting currency**",
     )
     show_chunk = _chunks != [0]
+    # nothing to split with one product; products never backtested have no positions
+    show_split = all_chunks.filter(pl.col("position").fill_nan(None).is_not_null())["product"].n_unique() > 1
     slippage_bps = mo.ui.number(
         start=0, stop=1000, step=0.01, value=0, debounce=True, full_width=True,
     )
     trading_fee_bps = mo.ui.number(
         start=0, stop=1000, step=0.01, value=0, debounce=True, full_width=True,
     )
+    split_by_product = mo.ui.switch(label="**Split by product**")
     # REVIEW: Re-enable this control and the report's rf argument once jquantstats
     # fixes reports.metrics(), which accepts rf but ignores it for Sharpe and Sortino.
+    # https://github.com/Jebel-Quant/jquantstats/issues/1080
     # risk_free_rate_pct = mo.ui.number(
     #     start=-99.99, step=0.01, value=5, debounce=True, full_width=True,
     # )
@@ -682,25 +726,35 @@ def _():
         default_aum,
         reporting_currency,
         show_chunk,
+        show_split,
         slippage_bps,
+        split_by_product,
         terms,
         trading_fee_bps,
     )
 
 
 @app.cell(hide_code=True)
-def _(
-    chunk_num,
-    default_aum,
-    reporting_currency,
-    show_chunk,
-    slippage_bps,
-    trading_fee_bps,
-):
+def _(default_aum, reporting_currency):
+    # In its own cell: next to the other controls, changing any of them would reset the AUM to its default.
     aum = mo.ui.number(
         start=0, step=0.00000001, value=default_aum[reporting_currency.value],
         debounce=True, full_width=True,
     )
+    return (aum,)
+
+
+@app.cell(hide_code=True)
+def _(
+    aum,
+    chunk_num,
+    reporting_currency,
+    show_chunk,
+    show_split,
+    slippage_bps,
+    split_by_product,
+    trading_fee_bps,
+):
     _controls = [reporting_currency, mo.md("**Initial AUM**"), aum.style(width="8rem")]
     if show_chunk:
         _controls.insert(0, chunk_num)
@@ -713,19 +767,24 @@ def _(
         # mo.hstack([
         #     mo.md("**Risk-free rate (%/year)**"), risk_free_rate_pct.style(width="6rem"),
         # ], justify="start", align="center", wrap=False),
+        *([split_by_product] if show_split else []),
     ])
-    return (aum,)
 
 
 @app.cell(hide_code=True)
-def _(aum, reporting_currency):
+def _(aum, reporting_currency, show_split, split_by_product):
     _amount = f"{aum.value:,.8f}".rstrip("0").rstrip(".") if aum.value is not None else "—"
+    _split = "" if not show_split else (
+        "- The metrics and charts are **split by product**.\n" if split_by_product.value
+        else "- The metrics and charts show **all products combined**.\n"
+    )
     mo.md(
         f"- Initial AUM is **{_amount} {reporting_currency.value}**.\n"
         "- Daily PnL is converted at day-end.\n"
         "- Slippage raises the buy price and lowers the sell price.\n"
         "- The trading fee is calculated on each fill’s trade value after slippage.\n"
         "- **1 bp = 0.01%.**\n"
+        f"{_split}"
         # "- Enter 5 for a 5% annual risk-free rate. Sharpe and Sortino use this rate. PnL stays unchanged."
     )
 
@@ -753,38 +812,103 @@ def _(aum, df, reporting_currency, slippage_bps, terms, trading_fee_bps):
     return (portfolio,)
 
 
+@app.cell(hide_code=True)
+def _(portfolio, reporting_currency, split_by_product):
+    is_split = len(portfolio.assets) > 1 and split_by_product.value
+    # Keep portfolio.data at bar frequency. Only the metrics table and the chart by product use daily returns.
+    try:
+        daily_returns = (compute_returns_by_product if is_split else compute_daily_returns)(
+            portfolio.settlement_pnls, portfolio.aum, reporting_currency.value,
+        )
+    except ValueError as _error:
+        mo.stop(is_split, mo.callout(str(_error), kind="danger"))
+        raise
+    return daily_returns, is_split
+
+
 @app.cell
-def _(portfolio, reporting_currency):
-    # Keep portfolio.data at bar frequency. Only this report uses daily returns.
-    daily_returns = compute_daily_returns(
-        portfolio.settlement_pnls, portfolio.aum, reporting_currency.value,
-    )
+def _(daily_returns, is_split):
     # REVIEW: jquantstats 0.13.2 excludes initial equity from the running peak,
     # which can understate maximum drawdown after a first-day loss. Recheck after
     # upgrading: daily returns of -50% then +10% should give an MDD of -50%.
-    metrics = portfolio.as_data(daily_returns).reports.metrics(
-        mode="full",
-        periods_per_year=365,
-        # rf=risk_free_rate_pct.value / 100,
-    )
+    # https://github.com/Jebel-Quant/jquantstats/issues/1079
+    # one column at a time, because each product has its own trading days
+    _tables = []
+    for _column in daily_returns.columns[1:]:
+        _returns = daily_returns.select("date", _column).drop_nulls()
+        # days with a bar per calendar year, e.g. 365 for crypto, about 261 for weekdays only
+        _calendar_days = (_returns["date"].max() - _returns["date"].min()).days + 1
+        _tables.append(jq.Data.from_returns(_returns).reports.metrics(
+            mode="full",
+            periods_per_year=365 * len(_returns) / _calendar_days,
+            # rf=risk_free_rate_pct.value / 100,
+        ))
+    metrics = _tables[0]
+    for _other in _tables[1:]:
+        metrics = metrics.join(_other, on="Metric", how="left", maintain_order="left")
     if is_sample:
         # the label stays with the table when it is copied or downloaded
-        metrics = metrics.rename({"returns": "returns (SAMPLE DATA)"})
+        _first = metrics.columns[1]
+        metrics = metrics.rename({_first: f"{_first} (SAMPLE DATA)"})
     # no pages: an exported page can only show the rows of the first one
-    mo.ui.table(
+    _table = mo.ui.table(
         metrics, pagination=False, selection=None,
         # rounds only what is displayed
         format_mapping={column: "{:.2f}" for column in metrics.columns if column != "Metric"},
     )
+    mo.vstack([
+        _table,
+        *([mo.md("Each product is measured against the whole initial AUM, over its own trading days.")]
+          if is_split else []),
+    ])
 
 
 @app.cell(column=1, expand_output=True)
-def _(portfolio):
-    mo.vstack([
-        portfolio.plots.snapshot(),
-        mo.md("NAV includes slippage and trading fees. Tilt and timing show gross contributions. "
-              "The chart uses individual bars and the metrics table uses daily returns."),
-    ])
+def _(daily_returns, is_split, portfolio):
+    # REVIEW: works around three jquantstats 0.13.2 bugs in these charts. Recheck after upgrading:
+    # - drawdowns miss a loss on the first day, so the split chart starts with a day of zero returns
+    #   https://github.com/Jebel-Quant/jquantstats/issues/1079
+    # - the return of the 1st of a month counts towards the previous month if its time is midnight, so use noon
+    # - each monthly bar is dated the 1st of the next month, so move it back a month
+    _noon = pl.col("date").cast(pl.Datetime).dt.offset_by("12h")
+    if is_split:
+        _start = daily_returns.head(1).select(pl.col("date").dt.offset_by("-1d"), pl.exclude("date") * 0)
+        # days without a bar earn zero, so every line covers the same dates
+        _returns = pl.concat([_start, daily_returns]).fill_null(0).with_columns(_noon)
+        _chart = jq.Data.from_returns(_returns).plots.snapshot()
+        # jq puts every product name in the title and next to the buttons, too long for real products
+        _chart.update_layout(
+            title_text="Performance by Product",
+            legend={"orientation": "h", "x": 0, "xanchor": "left", "y": -0.05, "yanchor": "top"},
+        )
+        _note = (
+            "Each line is one product measured against the whole initial AUM. 1.00 means break-even, "
+            "and the products' gains and losses add up to the total. Includes slippage and trading fees. Uses daily returns."
+        )
+    else:
+        _chart = portfolio.plots.snapshot()
+        # jq's portfolio chart has no monthly returns, so add them as a third panel, laid out as in the split chart
+        _monthly = jq.Data.from_returns(daily_returns.with_columns(_noon)).plots.monthly_returns()
+        _chart.add_traces([_bars.update(xaxis="x3", yaxis="y3", showlegend=False) for _bars in _monthly.data])
+        _chart.update_layout(
+            yaxis_domain=[0.55, 1], yaxis2_domain=[0.275, 0.5],
+            yaxis3={**_monthly.layout.yaxis.to_plotly_json(), "domain": [0, 0.225], "anchor": "x3", "tickformat": ".0%"},
+            xaxis3={**_chart.layout.xaxis2.to_plotly_json(), "anchor": "y3"},
+            # one date range for all panels, with the dates below the last one
+            xaxis_matches="x3", xaxis2={"matches": "x3", "showticklabels": False},
+        )
+        _title = _chart.layout.annotations[1]
+        _title.y = 0.5
+        _chart.add_annotation({**_title.to_plotly_json(), "text": "Monthly Returns", "y": 0.225})
+        _note = (
+            "NAV includes slippage and trading fees. Tilt and timing show gross contributions. "
+            "The NAV and drawdown charts use individual bars. The monthly returns and the metrics table use daily returns."
+        )
+        if len(portfolio.assets) > 1:
+            _note = "All products combined. " + _note
+    for _bars in _chart.select_traces(selector={"type": "bar"}):
+        _bars.x = pl.Series(_bars.x).dt.offset_by("-1mo").to_numpy()
+    mo.vstack([_chart, mo.md(_note)])
 
 
 if __name__ == "__main__":
