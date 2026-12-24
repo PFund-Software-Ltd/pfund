@@ -20,6 +20,10 @@
 # split = { type = "str", required = true }
 # mode = { type = "str", required = true }
 # datalake_path = { type = "str", required = true }
+#
+# # the charts are always light, so a dark page wouldn't match them
+# [tool.marimo.display]
+# theme = "light"
 # ///
 
 import marimo
@@ -72,6 +76,9 @@ def _():
                 <li><b>Want to share your own backtest analysis?</b> Turn it into a template and open a pull request to share it with the community. See the
                     <a href="https://pfund.pfund.ai/doc/contributing" target="_blank" style="color:#1d4ed8; text-decoration:underline;">contributing guide</a>.</li>
             </ul>
+            <a href="https://molab.marimo.io/github/PFund-Software-Ltd/pfund/blob/main/src/pfund/hub/notebooks/pfund_official/backtest_analysis.py" target="_blank">
+                <img src="https://marimo.io/molab-shield.svg" alt="Open in molab" style="display:inline-block; vertical-align:middle;"></a>
+            <span style="margin-left:8px; font-size:14px; vertical-align:middle;">To change the inputs, click the “Open in molab” badge on the left.</span>
         </div>
         """)
     else:
@@ -614,7 +621,12 @@ def _(portfolio, reporting_currency):
     if is_sample:
         # the label stays with the table when it is copied or downloaded
         metrics = metrics.rename({"returns": "returns (SAMPLE DATA)"})
-    metrics
+    # no pages: an exported page can only show the rows of the first one
+    mo.ui.table(
+        metrics, pagination=False, selection=None,
+        # rounds only what is displayed
+        format_mapping={column: "{:.2f}" for column in metrics.columns if column != "Metric"},
+    )
 
 
 @app.cell(column=1)
