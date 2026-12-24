@@ -76,16 +76,30 @@ jobs:
         # opened without parameters, a notebook shows its sample data;
         # `ap build` copies afterpython/static/ to the website,
         # e.g. backtest_analysis.py -> https://pfund.pfund.ai/backtest-analysis.html
+        # and a screenshot of it     -> https://pfund.pfund.ai/backtest-analysis.png
         env:
-          # the deployment fails if one of these has no page, the others are skipped with a warning
+          # the deployment fails if one of these has no page or screenshot, the others are skipped with a warning
           REQUIRED_NOTEBOOKS: |
             backtest_analysis.py
         run: |
           page_of() { echo "afterpython/static/$(basename "$1" .py | tr _ -).html"; }
 
+          # the page loads marimo from a CDN: an almost empty image means it was not loaded, so try again
+          screenshot() {
+            for attempt in 1 2 3; do
+              google-chrome --headless=new --hide-scrollbars --window-size=1600,900 --virtual-time-budget=20000 \
+                --screenshot="$PWD/${1%.html}.png" "file://$PWD/$1" || true
+              [ "$(wc -c < "${1%.html}.png")" -gt 50000 ] && return
+            done
+            rm -f "${1%.html}.png"
+            echo "::warning::could not take a screenshot of $1"
+          }
+
           for notebook in src/pfund/hub/notebooks/pfund_official/*.py; do
             page=$(page_of "$notebook")
-            if ! uvx --python 3.13 marimo@0.26.1 export html --sandbox --no-include-code "$notebook" -o "$page"; then
+            if uvx --python 3.13 marimo@0.26.1 export html --sandbox --no-include-code "$notebook" -o "$page"; then
+              screenshot "$page"
+            else
               rm -f "$page"
               echo "::warning file=$notebook::could not run this notebook, it has no page on the website"
             fi
@@ -93,7 +107,8 @@ jobs:
 
           failed=0
           for name in $REQUIRED_NOTEBOOKS; do
-            if [ ! -f "$(page_of "$name")" ]; then
+            page=$(page_of "$name")
+            if [ ! -f "$page" ] || [ ! -f "${page%.html}.png" ]; then
               echo "::error::$name is required but could not be exported, the website was not deployed"
               failed=1
             fi
