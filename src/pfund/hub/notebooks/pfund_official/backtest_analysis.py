@@ -57,8 +57,17 @@ def _():
     if is_sample:
         # the badge stays on screen while scrolling, the info box explains it;
         # the css keeps the other cells from covering the badge in marimo's editor
+        # and puts the last cell (the charts) in a second column in molab's preview, which ignores column=1
         _output = mo.Html("""
-        <style>:is(.marimo-cell, .group\\/column):has(.pfund-sample-badge) { z-index: 20 !important; }</style>
+        <style>
+            :is(.marimo-cell, .group\\/column):has(.pfund-sample-badge) { z-index: 20 !important; }
+            @media (min-width: 1200px) {
+                :has(> .notebook-preview .pfund-sample-badge) { max-width: 1900px !important; }
+                .notebook-preview:has(.pfund-sample-badge) { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px !important; align-items: start; }
+                .notebook-preview:has(.pfund-sample-badge) > * { grid-column: 1; margin-bottom: 12px; }
+                .notebook-preview:has(.pfund-sample-badge) > :last-child { grid-column: 2; grid-row: 1 / span 100; }
+            }
+        </style>
         <div class="pfund-sample-badge" style="position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:1000; pointer-events:none;
                     padding:4px 16px; border-radius:999px; background:#b45309; color:white;
                     font:700 13px sans-serif; letter-spacing:.08em; box-shadow:0 2px 8px rgba(0,0,0,.3);">
