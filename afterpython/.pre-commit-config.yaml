@@ -5,6 +5,7 @@ default_install_hook_types:
 - commit-msg
 - pre-push
 - post-checkout
+- post-commit
 exclude: ^afterpython/_website/
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -14,6 +15,7 @@ repos:
     stages:
     - pre-commit
   - id: end-of-file-fixer
+    exclude: /__marimo__/  # marimo writes its files without a newline at the end
     stages:
     - pre-commit
   - id: check-yaml
@@ -80,3 +82,25 @@ repos:
     always_run: true
     stages:
     - post-checkout
+- repo: local
+  hooks:
+  # refreshes the outputs that molab shows for the notebooks in pfund_official/, see the script.
+  # same id twice so that SKIP=molab-session skips both
+  - id: molab-session
+    name: molab session file
+    entry: scripts/molab-session.sh pre-commit
+    language: system
+    files: ^src/pfund/hub/(notebooks/pfund_official|samples)/
+    verbose: true  # show the warnings, it never blocks a commit
+    pass_filenames: false
+    require_serial: true
+    stages:
+    - pre-commit
+  - id: molab-session
+    name: molab session file (update working tree)
+    entry: scripts/molab-session.sh post-commit
+    language: system
+    pass_filenames: false
+    always_run: true
+    stages:
+    - post-commit
