@@ -33,8 +33,7 @@ project:
   - futures
   - crypto
   thumbnail: ../static/thumbnail.png
-  toc:
-  - file: index.md
+  toc: []
 site:
   template: book-theme
   # options:

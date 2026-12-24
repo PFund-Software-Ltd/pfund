@@ -22,5 +22,6 @@
 ## Analysis & Performance Metrics
 - sharing on (github url)
 - explain the concept of a Template (pf.Template)
+- how to download templates?
 
 Big shout out to `jquantstats`, unbelievably high quality project
