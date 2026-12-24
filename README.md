@@ -24,6 +24,7 @@
 [pytorch]: https://pytorch.org/
 [sklearn]: https://scikit-learn.org/
 [duckdb]: https://duckdb.org/
+[marimo]: https://marimo.io/
 [numba]: https://numba.pydata.org/
 [ray]: https://www.ray.io/
 [vectorbt]: https://github.com/polakowo/vectorbt
@@ -71,6 +72,7 @@ Machine learning (**AI**) and data engineering (**Big Data**) fields are advanci
 - [Secure Installation with `uv` \[Recommended\]](#secure-installation-with-uv-recommended)
 - [Quick Start](#quick-start)
   - [Vectorized Backtesting (Strategy Prototyping)](#vectorized-backtesting-strategy-prototyping)
+  - [Backtest Analysis](#backtest-analysis)
   - [🚧 Live Trading (Work In Progress)](#-live-trading-work-in-progress)
   - [Model Backtesting](#model-backtesting)
   - [Building LEGO-Style Components](#building-lego-style-components)
@@ -151,6 +153,24 @@ strategy.save_df()
 
 > [!TIP]
 > Coming from [vectorbt]? `pfund`'s vectorized backtesting is tested for parity against `vectorbt` (see our [parity test suite](https://github.com/PFund-Software-Ltd/pfund/blob/main/tests/parity/test_strategy_backtest_vs_vectorbt.py)) — check out the [migration guide](https://pfund.pfund.ai/doc/migrating-from-vectorbt/).
+
+### Backtest Analysis
+> **Backtest once. Analyze it with templates from other traders.** Each template can analyze your backtest in a different way, and the official one is just the default analysis.
+
+Templates are [marimo] notebooks. Start with the official one, or [share your own](https://pfund.pfund.ai/doc/contributing/):
+
+```python
+# the official template takes your strategy directly
+pf.analyze(pf.Template("pfund_official/backtest_analysis", strategy))
+
+# templates from other traders take parameters
+params = pf.hub.get_backtest_params(strategy)
+pf.analyze(pf.Template("path/to/their_template.py", params))
+```
+
+Click the image to see the official template with sample data:
+
+[![pfund's default backtest template, showing sample data](https://pfund.pfund.ai/backtest-analysis.png)](https://pfund.pfund.ai/backtest-analysis.html)
 
 
 ### 🚧 Live Trading (Work In Progress)
