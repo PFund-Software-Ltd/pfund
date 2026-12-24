@@ -40,25 +40,39 @@ Unexpanded: the shape this store keeps in memory
         11:01 | ETH     | 1m         | 20.20 | -0.6     | -1         | []
 
 Expanded: the shape written to DuckLake (save_df), read outside the running program
-    one event per row, so a bar's date repeats when it has more than one event:
-        - order row, on the bar the order is placed: order_key, signal, order_price, order_size, stop_price
-        - trade row, on the bar of the trade's executed_at: order_key (of the order it fills), trade_price, trade_size
-        - a bar with no event keeps one row, with null event columns
-    within a bar, trades come first (they fill during the bar), then the orders placed at its close.
-    The bar's features repeat on each of its rows.
+    A quick snapshot for traders: what orders were placed, what trades were filled, and the current position.
+    It records orders placed and trades filled, nothing else: the rest of the order cycle (cancelled, amended,
+    rejected, triggered, still open...) is stored elsewhere.
+    One row per bar, holding at most one order and one trade:
+        - order, on the bar it is placed: order_key, signal, order_type, order_price, order_size, stop_price
+          order_type is an OrderType value, e.g. LIMIT; order_price is null for a MARKET order
+          a stop order is recorded when placed, like any other order: stop_price is its trigger_price
+        - trade, on the bar of its executed_at: trade_id, trade_price, trade_size
+          an order can stay open across bars and fill in parts, so its trades can be on any later bars
+        - position, avg_price: at the end of the bar
+        - a bar with no order and no trade keeps one row
+    A bar repeats only when it has more than one order or more than one trade.
+    Whatever describes the bar (close, features, position, avg_price) is the same on all its rows,
+    and the order of the rows within a bar means nothing.
+    order_key and trade_id on the same row are unrelated: trades fill during the bar, orders are placed at its close,
+    so the trade fills an earlier order. Which order it fills is not in the df, only in the order records (order.trades).
+    The vectorized backtest df is a subset of this shape: no order_type, order_key and trade_id, no repeated bars,
+    and a market order's order_price is the close. A strategy that fits all the limitations of vectorized backtesting
+    (e.g. unfilled orders are cancelled after one bar) must have the same trades, position and avg_price in both,
+    and the same orders, except for stops: vectorized re-places them every bar and only records the stop_price
+    of a triggered one, on the bar before its trade.
     signal is per order, in the vectorized kernel's codes: ±0.1 if order.reduce_only (close-only) else ±1.0,
-    the sign from order.side. Trade rows have no signal, they link to their order by order_key.
+    the sign from order.side.
 
-        date  | product | close | order_key | signal | order_price | order_size | stop_price | trade_price | trade_size
-        10:59 | BTC     | 100.3 | o1        | +1     | 100.0       | +1         |            |             |
-        10:59 | ETH     | 20.10 | o2        | -0.1   | null        | -5         |            |             |
-        11:00 | BTC     | 100.6 | o1        |        |             |            |            | 100.0       | +0.4
-        11:00 | BTC     | 100.6 | o4        | -0.1   | 101.0       | -0.4       |            |             |
-        11:00 | ETH     | 20.05 | o2        |        |             |            |            | 20.05       | -5
-        11:00 | ETH     | 20.05 | o3        | -1     | 20.4        | -3         |            |             |
-        11:01 | BTC     | 101.2 | o1        |        |             |            |            | 100.0       | +0.6
-        11:01 | BTC     | 101.2 | o4        |        |             |            |            | 101.0       | -0.4
-        11:01 | ETH     | 20.20 |           |        |             |            |            |             |
+        (ETH starts with a position of 5; avg_price, stop_price and the features are left out)
+        date  | product | close | signal | order_type | order_price | order_size | trade_price | trade_size | position | order_key | trade_id
+        10:59 | BTC     | 100.3 | +1     | LIMIT      | 100.0       | +1         |             |            | 0        | o1        |
+        10:59 | ETH     | 20.10 | -0.1   | MARKET     | null        | -5         |             |            | 5        | o2        |
+        11:00 | BTC     | 100.6 | -0.1   | LIMIT      | 101.0       | -0.4       | 100.0       | +0.4       | 0.4      | o4        | t1
+        11:00 | ETH     | 20.05 | -1     | LIMIT      | 20.4        | -3         | 20.05       | -5         | 0        | o3        | t2
+        11:01 | BTC     | 101.2 |        |            |             |            | 100.0       | +0.6       | 0.6      |           | t3
+        11:01 | BTC     | 101.2 |        |            |             |            | 101.0       | -0.4       | 0.6      |           | t4
+        11:01 | ETH     | 20.20 |        |            |             |            |             |            | 0        |           |
 
 expand_orders(): a utility function (not written yet), unexpanded -> expanded, derived from scratch each time
     it resolves the order_keys to the orders, and reads each order's fills from order.trades.
@@ -71,8 +85,8 @@ Why order_keys only, not the order objects
     silently turns into pointers in to_arrow(), can't be read by DuckDB, and df.equals(df) is False.
     The keys link back to the real orders through the order records:
         - the order manager (in memory, not built yet): event-driven backtesting and live trading
-        - pfund.db (persistent): live trading writes its orders there, so they survive an engine restart.
-          Backtesting writes no pfund.db, so there the order manager keeps closed orders until save_df().
+        - pfund.db (persistent, not built yet): both write their orders there through the engine feed,
+          so they survive an engine restart and can be looked up after a run.
     Look up the order manager first, then fall back to pfund.db.
     The order manager appends fills to order.trades, so the df never needs an update when a fill arrives.
 
@@ -80,12 +94,12 @@ Vectorized backtesting: the backtest df is always the expanded form already
     backtested_df = strategy.backtest(strategy.X)
     strategy.update_df(backtested_df)
     strategy.save_df()
-    It is the special case of the expanded form: at most one order and one trade per row (the kernel places
-    one order per bar at its close and fills it on the next bar), so it stays one row per bar,
-    and it has no order_key. Its signal is the kernel's per bar signal (±1, 0, ±0.1, nan).
+    It is the special case of the expanded form: at most one order and one trade per bar (the kernel places
+    one order per bar at its close and fills it on the next bar), so no bar repeats,
+    and it has no order_type, order_key or trade_id. Its signal is the kernel's per bar signal (±1, 0, ±0.1, nan).
     It is stored and saved as is, never through expand_orders(). Nobody uses the in-memory trading df
     in vectorized backtesting, so it not being the unexpanded shape is fine:
-    both modes write the same expanded columns to DuckLake.
+    both modes write the same expanded shape to DuckLake.
 """
 
 
