@@ -19,6 +19,9 @@ on:
       - 'afterpython/faq.yml'
       - 'afterpython/README.py'
       - 'afterpython/afterpython.toml'
+      # the official notebooks are exported to web pages
+      - 'src/pfund/hub/notebooks/pfund_official/**'
+      - 'src/pfund/hub/samples/**'
       # metadata.json (name, version, urls) and the homepage description
       - 'pyproject.toml'
       - 'README.md'
@@ -68,6 +71,34 @@ jobs:
       - name: Install website dependencies
         run: pnpm install
         working-directory: ./afterpython/_website
+
+      - name: Export the official notebooks
+        # opened without parameters, a notebook shows its sample data;
+        # `ap build` copies afterpython/static/ to the website,
+        # e.g. backtest_analysis.py -> https://pfund.pfund.ai/backtest-analysis.html
+        env:
+          # the deployment fails if one of these has no page, the others are skipped with a warning
+          REQUIRED_NOTEBOOKS: |
+            backtest_analysis.py
+        run: |
+          page_of() { echo "afterpython/static/$(basename "$1" .py | tr _ -).html"; }
+
+          for notebook in src/pfund/hub/notebooks/pfund_official/*.py; do
+            page=$(page_of "$notebook")
+            if ! uvx --python 3.13 marimo@0.26.1 export html --sandbox --no-include-code "$notebook" -o "$page"; then
+              rm -f "$page"
+              echo "::warning file=$notebook::could not run this notebook, it has no page on the website"
+            fi
+          done
+
+          failed=0
+          for name in $REQUIRED_NOTEBOOKS; do
+            if [ ! -f "$(page_of "$name")" ]; then
+              echo "::error::$name is required but could not be exported, the website was not deployed"
+              failed=1
+            fi
+          done
+          exit $failed
 
       - name: Build website
         run: uv run --no-sync ap build
