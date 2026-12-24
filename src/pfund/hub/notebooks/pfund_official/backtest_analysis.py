@@ -32,7 +32,7 @@ __generated_with = "0.26.1"
 app = marimo.App(width="columns")
 
 with app.setup:
-    from dataclasses import dataclass
+    from dataclasses import dataclass, replace
     from pathlib import Path
     from functools import cached_property
     from typing import ClassVar, NamedTuple
@@ -210,6 +210,113 @@ def load_sample() -> tuple[pl.DataFrame, dict[str, PnlTerms]]:
 
 
 @app.function(hide_code=True)
+def merge_bars(
+    df: pl.DataFrame, terms: dict[str, PnlTerms], slippage: float, fee_rate: float,
+) -> pl.DataFrame:
+    """Merge an event-driven backtest df into one row per bar, the shape jq and the rest of this notebook expect.
+
+    An event-driven backtest can place several orders and fill several trades on the same bar. A row holds at most
+    one of each, so the bar repeats. jq takes one price and one position per bar, so the rows are merged first.
+    A vectorized backtest has at most one order and one trade per bar, so it never needs this and skips it.
+    The merge only feeds the PnL calculation: the saved backtest df keeps every order and trade.
+
+    Example: buy 1 at 100 and sell 0.4 at 102 on the same bar.
+
+        date  | close | trade_price | trade_size | position
+        11:01 | 101   | 100         | 1          | 0.6
+        11:01 | 101   | 102         | -0.4       | 0.6
+
+    becomes
+
+        date  | close | trade_price | trade_size | position | round_trip_pnl
+        11:01 | 101   | 100         | 0.6        | 0.6      | 0.8
+
+    0.4 was both bought and sold within the bar (a round trip), which earned 0.4 * (102 - 100) = 0.8.
+    The other 0.6 was bought at 100 and is still held, like a single trade.
+    The bar's PnL is 0.6 * (101 - 100) + 0.8 = 1.4, the same as adding up both trades.
+
+    How each column is merged:
+        - close, position: already the same on all rows of a bar (position is the one at the end of the bar)
+        - trade_size: the sum of the bar's trades
+        - trade_price: the average price of the buys if the bar bought more than it sold, of the sells if it sold more.
+          Averaging both together could give a price nobody traded at. Null if they cancel out, e.g. buy 1 and sell 1:
+          nothing is left to price, and round_trip_pnl holds all of the bar's trading profit
+        - round_trip_pnl: the profit of the round trip, before costs
+        - round_trip_cost: the slippage and fees of the round trip. Those of the remaining trade are applied later,
+          the same way as for a vectorized backtest
+        - orders: dropped, PnL doesn't use them
+
+    Args:
+        df: the event-driven backtest df, its rows in any order.
+        terms: the contract terms of each product. Inverse futures are averaged in 1 / price.
+        slippage: as a fraction, e.g. 0.0005 for 5 bps.
+        fee_rate: as a fraction, e.g. 0.0005 for 5 bps.
+
+    Returns:
+        One row per (date, product, resolution).
+
+    Raises:
+        ValueError: If a trade has no price, a trade_id repeats, or a bar's rows disagree on close or position.
+    """
+    size = pl.col("trade_size").fill_nan(0).fill_null(0)
+    price = pl.col("trade_price")
+    key = ["date", "product", "resolution"]
+    if df.select(((size != 0) & ~price.is_finite().fill_null(False)).any()).item():
+        raise ValueError("Every trade needs an execution price.")
+    if "trade_id" in df.columns and df.select("product", "trade_id").drop_nulls().is_duplicated().any():
+        raise ValueError("Each trade_id should appear only once per product.")
+    if df.group_by(key).agg(pl.col("close", "position").n_unique()).select(
+        pl.any_horizontal(pl.col("close", "position") > 1).any()
+    ).item():
+        raise ValueError("All rows of a bar should have the same close and position.")
+
+    merged = []
+    for (product, _), group in df.partition_by("product", "resolution", as_dict=True).items():
+        inverse = product in terms and terms[product].inverse_future
+        if inverse and group.select(((size != 0) & (price <= 0)).any()).item():
+            raise ValueError(f"Inverse contract {product} requires positive fill prices.")
+
+        def value(p, inverse=inverse):
+            return 1 / p if inverse else p
+
+        sides = {"buy": size > 0, "sell": size < 0}
+        bars = group.group_by(key).agg(
+            pl.col("close", "position").first(),
+            *(size.abs().filter(on).sum().alias(f"{side}_size") for side, on in sides.items()),
+            # inverse contracts are averaged in 1 / price; a single trade keeps its exact price
+            *(
+                pl.when(on.sum() == 1).then(price.filter(on).first())
+                .otherwise(value((size.abs() * value(price)).filter(on).sum() / size.abs().filter(on).sum()))
+                .alias(f"{side}_price")
+                for side, on in sides.items()
+            ),
+        )
+        buy, sell = pl.col("buy_price"), pl.col("sell_price")
+        paid_buy, paid_sell = buy * (1 + slippage), sell * (1 - slippage)
+        total = pl.col("buy_size") + pl.col("sell_size")
+        net = pl.col("buy_size") - pl.col("sell_size")
+        # e.g. 0.1 + 0.2 - 0.3 isn't exactly 0
+        net = pl.when(net.abs() <= 1e-9 * total).then(0.0).otherwise(net)
+        round_trip = pl.min_horizontal("buy_size", "sell_size")
+
+        def profit(buy, sell, value=value, inverse=inverse):
+            return value(buy) - value(sell) if inverse else sell - buy
+
+        gross = round_trip * profit(buy, sell)
+        fees = round_trip * (value(paid_buy) + value(paid_sell)) * fee_rate
+        cost = gross - round_trip * profit(paid_buy, paid_sell) + fees
+        merged.append(bars.select(
+            *key, "close", "position",
+            pl.when(net > 0).then(buy).when(net < 0).then(sell).alias("trade_price"),
+            # null without trades, so backtest_groups() still skips products never backtested
+            pl.when(total > 0).then(net).alias("trade_size"),
+            pl.when(round_trip > 0).then(gross).otherwise(0.0).alias("round_trip_pnl"),
+            pl.when(round_trip > 0).then(cost).otherwise(0.0).alias("round_trip_cost"),
+        ))
+    return pl.concat(merged)
+
+
+@app.function(hide_code=True)
 def backtest_groups(df: pl.DataFrame, terms: dict[str, PnlTerms]) -> dict[str, pl.DataFrame]:
     """Select configured products and validate each product's fills on its own bars."""
     groups = {}
@@ -241,7 +348,11 @@ def backtest_groups(df: pl.DataFrame, terms: dict[str, PnlTerms]) -> dict[str, p
                 & position.is_finite()
                 & ((size == 0) | price.is_finite())
             ).fill_null(False).all(),
-            (position - previous_position).is_close(size).all(),
+            # relative to the position, whose own rounding remains when the bar's trades cancel out
+            (
+                (position - previous_position - size).abs()
+                <= 1e-9 * pl.max_horizontal(position.abs(), previous_position.abs(), size.abs())
+            ).all(),
         ).row(0)
         if not valid_values:
             raise ValueError(
@@ -259,7 +370,11 @@ def backtest_groups(df: pl.DataFrame, terms: dict[str, PnlTerms]) -> dict[str, p
             raise ValueError(f"Expected one bar per timestamp for {product} in the selected chunk.")
         if contract.inverse_future and sub_df.select(((close <= 0) | ((size != 0) & (price <= 0))).any()).item():
             raise ValueError(f"Inverse contract {product} requires positive closes and fill prices.")
-        groups[product] = sub_df.select("date", "product", "resolution", "close", "position", "trade_price", "trade_size")
+        groups[product] = sub_df.select(
+            "date", "product", "resolution", "close", "position", "trade_price", "trade_size",
+            # only after merge_bars()
+            *(c for c in ("round_trip_pnl", "round_trip_cost") if c in sub_df.columns),
+        )
     if not groups:
         raise ValueError("No backtested products found.")
     return groups
@@ -369,6 +484,9 @@ def _():
     - **Fees** are subtracted from `pnl`.
     - **Inverse futures** use `-1 / price` in place of each price.
     - **The contract multiplier** scales the result.
+    - **Several trades in one bar** (event-driven backtests only) are merged first: `trade_size` is their sum and
+      `trade_price` their average. The profit on what was both bought and sold within the bar is added separately,
+      and counts as timing below (see `merge_bars()`).
 
     **Tilt and timing:** jquantstats also splits the PnL into *tilt* (holding the average exposure the whole time)
     and *timing* (deviating from that average). It does this by creating two extra portfolios, passing them only
@@ -388,6 +506,8 @@ class Portfolio(jq.Portfolio):
     # False: a portfolio created by jq (tilt, timing), using hypothetical positions without costs.
     # Defaults to False because jq doesn't know this field and never sets it.
     actual: bool = False
+    # True: the timing portfolio, which takes the profit of round trips within a bar, see merge_bars().
+    round_trips: bool = False
 
     def __post_init__(self):
         if not hasattr(type(self), "context"):
@@ -397,13 +517,16 @@ class Portfolio(jq.Portfolio):
     @classmethod
     def from_backtest(
         cls, df: pl.DataFrame, terms: dict[str, PnlTerms], *,
-        aum: float, reporting_currency: str = "USD",
+        mode: str, aum: float, reporting_currency: str = "USD",
         slippage_bps: float = 0, trading_fee_bps: float = 0,
     ):
         from pfund_kit.utils.fx import get_fx_rates
 
         if not 0 <= slippage_bps < 10_000 or not 0 <= trading_fee_bps < 10_000:
             raise ValueError("Slippage and fees must each be in [0, 10,000) bps.")
+        # a vectorized backtest already has one row per bar
+        if mode != "vectorized":
+            df = merge_bars(df, terms, slippage_bps / 10_000, trading_fee_bps / 10_000)
         bars = backtest_groups(df, terms)
         dates = pl.concat([group.select("date") for group in bars.values()]).unique().sort("date")
         days = dates["date"].dt.date()
@@ -471,6 +594,11 @@ class Portfolio(jq.Portfolio):
             pnl = raw + adjustment - adjustment.shift(1, fill_value=0)
             if self.actual:
                 pnl = pnl - (size * jq_price).abs() * ctx.fee_rate
+            if "round_trip_pnl" in bars.columns:
+                if self.actual:
+                    pnl = pnl + bars["round_trip_pnl"] - bars["round_trip_cost"]
+                elif self.round_trips:
+                    pnl = pnl + bars["round_trip_pnl"]
             pnls.append(bars.select(
                 "date", "product", pl.lit(contract.settlement_currency).alias("pnl_currency"),
                 (contract.multiplier * pnl).alias("pnl"),
@@ -485,6 +613,10 @@ class Portfolio(jq.Portfolio):
             (pl.col(product).fill_null(0) * self.context.fx[product]).alias(product)
             for product in self.assets
         ))
+
+    @property
+    def timing(self):
+        return replace(super().timing, round_trips=True)
 
     def lag(self, n):
         raise NotImplementedError("Simulate execution delays in the pfund backtest.")
@@ -612,6 +744,7 @@ def _(all_chunks, aum, chunk_num, slippage_bps, trading_fee_bps):
 def _(aum, df, reporting_currency, slippage_bps, terms, trading_fee_bps):
     portfolio = Portfolio.from_backtest(
         df, terms,
+        mode="vectorized" if is_sample else params["mode"],
         aum=aum.value,
         reporting_currency=reporting_currency.value,
         slippage_bps=slippage_bps.value,
@@ -645,7 +778,7 @@ def _(portfolio, reporting_currency):
     )
 
 
-@app.cell(column=1)
+@app.cell(column=1, expand_output=True)
 def _(portfolio):
     mo.vstack([
         portfolio.plots.snapshot(),
