@@ -168,7 +168,7 @@ params = pf.hub.get_backtest_params(strategy)
 pf.analyze(pf.Template("path/to/their_template.py", params))
 ```
 
-Click the image to see the official template with sample data:
+**[👉 Click here or on the image to open the official template with sample data](https://pfund.pfund.ai/backtest-analysis.html)**
 
 [![pfund's default backtest template, showing sample data](https://pfund.pfund.ai/backtest-analysis.png)](https://pfund.pfund.ai/backtest-analysis.html)
 
