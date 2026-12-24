@@ -54,6 +54,13 @@ with app.setup:
 
 @app.cell(hide_code=True)
 def _():
+    # marimo fixes each column at 740px in the app and the exported page: share the window's width instead.
+    # 240px = the page's side padding, the gap between the columns and the scrollbar
+    _column_width = """
+    <style>
+        :root:root { --content-width: clamp(740px, calc((100vw - 240px) / 2), 1110px); }
+    </style>
+    """
     if is_sample:
         # the badge stays on screen while scrolling, the info box explains it;
         # the css keeps the other cells from covering the badge in marimo's editor
@@ -87,7 +94,7 @@ def _():
             </ul>
             <a href="https://molab.marimo.io/github/PFund-Software-Ltd/pfund/blob/main/src/pfund/hub/notebooks/pfund_official/backtest_analysis.py" target="_blank">
                 <img src="https://marimo.io/molab-shield.svg" alt="Open in molab" style="display:inline-block; vertical-align:middle;"></a>
-            <span style="margin-left:8px; font-size:14px; vertical-align:middle;">To change the inputs, click the “Open in molab” badge on the left.</span>
+            <span style="margin-left:8px; font-size:14px; vertical-align:middle;">To edit the notebook, click the “Open in molab” badge on the left.</span>
         </div>
         """)
     else:
@@ -95,7 +102,7 @@ def _():
             f"**Your backtest:** `{params['strategy']}`, project `{params['project']}`, run `{params['run']}`, "
             f"split `{params['split']}`, `{params['mode']}`"
         )
-    _output
+    mo.Html(_column_width + _output.text)
 
 
 @app.function
