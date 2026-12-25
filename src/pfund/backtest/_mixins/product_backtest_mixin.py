@@ -16,6 +16,10 @@ from pfund.backtest.product_backtest_kernel import (
     SELL_SIGNAL,
     backtest_loop_kernel,
 )
+from pfund.backtest.registries import (
+    check_modes_not_mixed,
+    product_registry as _registry,
+)
 from pfund.components.bar_dataframe import PIVOT_COLS
 
 _ALLOWED_SIGNALS = np.array(
@@ -46,13 +50,6 @@ OUTPUT_COLS = (
     "stop_price",
 )
 
-_registry: dict[tuple, dict] = {}
-# ((start_date, end_date), "BTC", "1d"): {  # key = (data_range, *combo); combo in PIVOT_COLS order
-#   "signal": np.array([1.0, nan, -1.0, ...]),  # positional over the entry's rows
-#   "dates":  np.array([date1, date2, ...]),  # the entry's rows' dates, pin row alignment
-#   "open":   {"order_quantity": 2, "order_price": None, "first_only": False, ...},  # open_position kwargs
-#   "close":  {"stop_loss": 0.05, "take_profit": None, ...},  # close_position kwargs
-# }
 # open_position()/close_position() attach to the combo's most recently
 # registered segment:
 _latest_key_by_combo: dict[tuple, tuple] = {}
@@ -837,14 +834,7 @@ class ProductBacktestMixin:
                 "backtest() cannot run, setup should have been called properly:\n"
                 + _PATTERN
             )
-        from pfund.backtest._mixins import portfolio_backtest_mixin
-
-        # the two modes have separate registries, a chain of the other mode would be silently ignored
-        if portfolio_backtest_mixin._registry:
-            raise ValueError(
-                "cannot mix create_signal() and create_weight() in one backtest, "
-                + "use either one per backtest()"
-            )
+        check_modes_not_mixed()
         # Consume the configuration: one configuration feeds exactly one
         # backtest() call (cleared even if this call fails), so nothing is
         # carried over into a later run that skips the setup step.

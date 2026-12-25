@@ -10,7 +10,6 @@ if TYPE_CHECKING:
     from pfund.components.models.model_base import BaseModel, Prediction
     from pfund.typing import Component
 
-import os
 import warnings
 from pathlib import Path
 
@@ -18,6 +17,7 @@ from pfund.backtest._mixins.backtest_mixin import BacktestMixin
 from pfund.backtest.cv.dataset_splits import TrainedOn
 from pfund.enums import ArtifactType, BacktestMode
 from pfund.errors import InSampleWarning
+from pfund.utils.internal_paths import get_internal_paths
 
 
 class BacktestModelMixin(BacktestMixin):
@@ -410,9 +410,6 @@ class BacktestModelMixin(BacktestMixin):
         ]
         if not overlaps:
             return
-        import pfund_kit
-
-        import pfund
 
         show_fold = fold is not None and not self.dataset_splits.is_holdout
         in_fold = f" (fold {fold})" if show_fold else ""
@@ -422,10 +419,7 @@ class BacktestModelMixin(BacktestMixin):
             + "its signals there are in-sample",
             InSampleWarning,
             # point at the user's code, past pfund's frames
-            skip_file_prefixes=(
-                os.path.dirname(pfund.__file__),
-                os.path.dirname(pfund_kit.__file__),
-            ),
+            skip_file_prefixes=get_internal_paths(),
         )
 
     def _save_model_artifact(
