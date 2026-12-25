@@ -2446,10 +2446,19 @@ version = "0.0.27"
 source = { editable = "." }
 dependencies = [
     { name = "apscheduler" },
+    { name = "click" },
+    { name = "msgspec" },
+    { name = "narwhals", marker = "sys_platform != 'emscripten'" },
     { name = "numba", marker = "sys_platform != 'emscripten'" },
+    { name = "numpy", marker = "sys_platform != 'emscripten'" },
+    { name = "packaging" },
     { name = "pfeed" },
     { name = "pfund-blocks" },
     { name = "pfund-kit" },
+    { name = "polars", marker = "sys_platform != 'emscripten'" },
+    { name = "pydantic" },
+    { name = "pyzmq", marker = "sys_platform != 'emscripten'" },
+    { name = "rich" },
 ]
 
 [package.optional-dependencies]
@@ -2479,13 +2488,22 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "apscheduler", specifier = ">=3.11.4" },
+    { name = "click", specifier = ">=8.5.0" },
     { name = "joblib", marker = "extra == 'sklearn'", specifier = ">=1.6.0" },
+    { name = "msgspec", specifier = ">=0.23.0" },
+    { name = "narwhals", marker = "sys_platform != 'emscripten'", specifier = ">=2.31.0" },
     { name = "numba", marker = "sys_platform != 'emscripten'", specifier = ">=0.68.1" },
+    { name = "numpy", marker = "sys_platform != 'emscripten'", specifier = ">=2.5.0" },
+    { name = "packaging", specifier = ">=26.1" },
     { name = "pfeed", specifier = ">=0.0.27" },
     { name = "pfeed", extras = ["ray"], marker = "python_full_version < '3.15' and extra == 'ray'", specifier = ">=0.0.27" },
     { name = "pfund-blocks", specifier = ">=0.0.8" },
     { name = "pfund-bybit", extras = ["data"], marker = "extra == 'bybit'", specifier = ">=0.0.5" },
     { name = "pfund-kit", specifier = ">=0.1.27" },
+    { name = "polars", marker = "sys_platform != 'emscripten'", specifier = ">=2.2.0" },
+    { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "pyzmq", marker = "sys_platform != 'emscripten'", specifier = ">=27.3.0" },
+    { name = "rich", specifier = ">=15.0.0" },
     { name = "safetensors", marker = "extra == 'torch'", specifier = ">=0.8.0" },
     { name = "scikit-learn", marker = "extra == 'sklearn'", specifier = ">=1.10.0" },
     { name = "ta-lib", marker = "extra == 'ta-lib'", specifier = ">=0.8.4" },

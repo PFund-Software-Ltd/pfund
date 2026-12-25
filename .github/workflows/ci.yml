@@ -39,6 +39,26 @@ jobs:
           fi
           uvx prek run --config afterpython/.pre-commit-config.yaml --all-files --show-diff-on-failure ruff-check ruff-format
 
+  # Job 1.1: Dependency Check
+  # Fails if src/ imports a package that pyproject.toml doesn't declare, see [tool.deptry] there
+  dependencies:
+    runs-on: ubuntu-latest
+    env:
+      # ray, in the extras, doesn't support python 3.15
+      UV_PYTHON: '3.13'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Run deptry
+        # needs the project's environment: it reads which modules each installed package provides
+        run: |
+          uv sync --locked --all-extras
+          uv run --no-sync --with deptry==0.25.1 deptry src
+
   # Job 2: Detect Test Strategy
   # Determines whether to use pixi or uv based on pixi.toml presence
   detect-test-strategy:
