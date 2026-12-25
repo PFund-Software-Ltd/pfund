@@ -6,11 +6,13 @@ from importlib.resources import files
 from pathlib import Path
 
 from pfund.hub.component_params import get_backtest_params
+from pfund.hub.export import export_html
 from pfund.hub.parameter import get_template_parameters, load_params
 
 __all__ = [
     "copy_template",
     "create_template",
+    "export_html",
     "get_backtest_params",
     "get_template_parameters",
     "load_params",

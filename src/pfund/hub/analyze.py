@@ -14,6 +14,9 @@ def analyze(
     show: Literal[True] = ...,
     watch: bool = ...,
     edit: bool = ...,
+    host: str = ...,
+    port: int | None = ...,
+    headless: bool = ...,
 ) -> None: ...
 
 
@@ -23,6 +26,9 @@ def analyze(
     show: Literal[False],
     watch: bool = ...,
     edit: bool = ...,
+    host: str = ...,
+    port: int | None = ...,
+    headless: bool = ...,
 ) -> list[Any]: ...
 
 
@@ -31,6 +37,9 @@ def analyze(
     show: bool = True,
     watch: bool = False,
     edit: bool = False,
+    host: str = "127.0.0.1",
+    port: int | None = None,
+    headless: bool = False,
 ) -> list[Any] | None:
     """Open analytics notebooks (marimo apps), or compute their metrics programmatically.
 
@@ -68,6 +77,13 @@ def analyze(
         edit: If True, open the notebook in marimo's editor instead of as a read-only app.
             Edits are saved back to the notebook file, so for a bundled template this
             modifies the installed pfund package; use pf.hub.copy_template() to edit a copy instead.
+        host: Address the servers listen on. The default is only reachable from this machine;
+            "0.0.0.0" opens them to the network. Without `edit`, no token is required, so anyone
+            who can reach the address can see the notebook.
+        port: Port of the first template's server; each further template uses the next one,
+            e.g. port=8000 opens three templates on 8000, 8001 and 8002.
+            If None, marimo picks a free port for each.
+        headless: If True, don't open a browser, e.g. on a remote server.
 
     Returns:
         None if `show` is True; otherwise each template's compute_metrics() result,
@@ -76,7 +92,7 @@ def analyze(
     Raises:
         FileNotFoundError: If a template name is neither a notebook file nor a bundled template.
         ValueError, TypeError: If a template name's parameters are invalid, see pf.Template,
-            or `watch`/`edit` is passed with show=False.
+            or an option of the notebook servers, e.g. `watch` or `port`, is passed with show=False.
         ImportError: If show=False and the current environment lacks a template's packages.
         NotImplementedError: If show=False and a template defines no compute_metrics().
     """
@@ -99,8 +115,10 @@ def analyze(
     resolved = [t if isinstance(t, Template) else Template(t) for t in templates]
 
     if not show:
-        if watch or edit:
-            raise ValueError("watch and edit only apply to show=True")
+        if watch or edit or host != "127.0.0.1" or port is not None or headless:
+            raise ValueError(
+                "watch, edit, host, port and headless only apply to show=True"
+            )
         # check every template's packages before importing any
         for template in resolved:
             template._check_dependencies()
@@ -112,7 +130,7 @@ def analyze(
         template._warn_if_third_party()
     servers: list[subprocess.Popen[bytes]] = []
     try:
-        for template in resolved:
+        for i, template in enumerate(resolved):
             notebook_args = [
                 f"--{k}={_encode_parameter(v)}" for k, v in template.params.items()
             ]
@@ -125,6 +143,9 @@ def analyze(
                         "edit" if edit else "run",
                         "--sandbox=uv",
                         *(["--watch"] if watch else []),
+                        f"--host={host}",
+                        *([f"--port={port + i}"] if port is not None else []),
+                        *(["--headless"] if headless else []),
                         str(template.path),
                         "--",
                         *notebook_args,
