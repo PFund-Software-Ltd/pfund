@@ -50,7 +50,7 @@ class SimulatedAccount(BaseAccount):
         elif self._env == Environment.BACKTEST:
             # NOTE: no counter: the name is part of the strategy's _component_sha256,
             # so it must stay the same when a notebook cell is re-run
-            return f"{self._venue}{self.__class__.__name__}"
+            return f"{self._venue}-{self.__class__.__name__}"
         else:
             return super()._get_default_name()
 
