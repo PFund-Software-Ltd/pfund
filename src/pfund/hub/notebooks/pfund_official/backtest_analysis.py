@@ -919,8 +919,12 @@ def plot_dashboard(portfolio, data):
     for name, costs in {"NAV": "after costs", "Tilt": "before costs", "Timing": "before costs"}.items():
         chart.update_traces(name=f"{name} ({costs})", showlegend=True, selector={"name": name})
     # the legend goes below the NAV panel, clear of the date buttons; -1 shows the full names on hover
+    # traceorder: the legendgroup set in add_panel() would stack the names over the drawdown title
+    # yaxis_domain: a slightly shorter NAV panel, to make room for the legend above the drawdown title
     chart.update_layout(
-        legend={"x": 0.5, "xanchor": "center", "y": 0.643, "yanchor": "top"}, hoverlabel_namelength=-1,
+        yaxis_domain=[0.664, 1],
+        legend={"x": 0.5, "xanchor": "center", "y": 0.661, "yanchor": "top", "traceorder": "normal"},
+        hoverlabel_namelength=-1,
     )
     drawdowns = next(chart.select_traces(selector={"name": "Drawdown"})).y
     months = monthly.data[0].y
