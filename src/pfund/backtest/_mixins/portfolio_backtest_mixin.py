@@ -12,8 +12,11 @@ from pfund.backtest._mixins.product_backtest_mixin import (
     _to_float64,
 )
 from pfund.backtest.portfolio_backtest_kernel import portfolio_backtest_loop_kernel
+from pfund.backtest.registries import (
+    check_modes_not_mixed,
+    portfolio_registry as _registry,
+)
 
-# one entry per create_weight() call
 # columns backtest() writes to the result df, in this order
 OUTPUT_COLS = (
     "weight",
@@ -26,13 +29,6 @@ OUTPUT_COLS = (
     "cash",
     "equity",
 )
-
-_registry: dict[tuple, dict] = {}
-# ((start_date, end_date), "BYBIT_BTC_USDT_PERPETUAL"): {  # key = (data_range, product); range resolved
-#   "weight": np.array([nan, ..., 0.5]) — positional over the entry's target rows
-#   "dates":  np.array([date1, ...]) — target rows' dates, pin the exact rows so
-#             backtest() can verify it scatters weights onto the same rows
-# }
 
 _PATTERN = (
     "stride = '1d'  # rebalance period: '1d', '1w', '1mo', ...\n"
@@ -215,14 +211,7 @@ class PortfolioBacktestMixin:
                 "backtest() cannot run, setup should have been called properly:\n"
                 + _PATTERN
             )
-        from pfund.backtest._mixins import product_backtest_mixin
-
-        # the two modes have separate registries, a chain of the other mode would be silently ignored
-        if product_backtest_mixin._registry:
-            raise ValueError(
-                "cannot mix create_signal() and create_weight() in one backtest, "
-                + "use either one per backtest()"
-            )
+        check_modes_not_mixed()
         # Consume the configuration: one configuration feeds exactly one
         # backtest() call (cleared even if this call fails), so nothing is
         # carried over into a later run that skips the setup step.

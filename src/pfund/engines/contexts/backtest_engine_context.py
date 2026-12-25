@@ -7,7 +7,6 @@ if TYPE_CHECKING:
     from pfund.backtest.cv.recipe import DatasetSplitsInput
     from pfund.engines.base_engine import DataRangeDict
 
-import os
 import warnings
 
 from pfund_blocks.enums.env import Environment
@@ -19,6 +18,7 @@ from pfund.backtest.cv.recipe import SplitRecipe
 from pfund.engines.contexts.base_engine_context import BaseEngineContext
 from pfund.engines.settings.backtest_engine_settings import BacktestEngineSettings
 from pfund.enums import BacktestMode
+from pfund.utils.internal_paths import get_internal_paths
 
 
 class BacktestEngineContext(BaseEngineContext[BacktestEngineSettings]):
@@ -46,20 +46,13 @@ class BacktestEngineContext(BaseEngineContext[BacktestEngineSettings]):
             raise ValueError("Event-driven backtesting is not supported yet")
 
         if self.mode == BacktestMode.EVENT_DRIVEN and self.settings.reuse_signals:
-            import pfund_kit
-
-            import pfund
-
             warnings.warn(
                 "Reusing pre-computed signals to speed up event-driven backtesting, "
                 + "i.e. computing signals on the fly will be skipped. "
                 + "Set reuse_signals=False in the settings to compute them on the fly.",
                 UserWarning,
                 # point at the user's engine construction, past EngineMeta/SingletonMeta and __init__ frames
-                skip_file_prefixes=(
-                    os.path.dirname(pfund.__file__),
-                    os.path.dirname(pfund_kit.__file__),
-                ),
+                skip_file_prefixes=get_internal_paths(),
             )
         # None means 100% train, so there's always a split to record what a component ran on
         assert self.data_start is not None and self.data_end is not None
