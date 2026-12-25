@@ -778,6 +778,20 @@ def _(aum, reporting_currency, show_split, split_by_product):
         "- The metrics and charts are **split by product**.\n" if split_by_product.value
         else "- The metrics and charts show **all products combined**.\n"
     )
+    _is_split = show_split and split_by_product.value
+    # the split chart uses daily returns, like the metrics table
+    _resolution = "" if _is_split else (
+        "- The charts follow your data’s resolution, but the metrics table uses one return per day. "
+        "With bars shorter than a day, its max drawdown can therefore be smaller than the one in the chart.\n"
+    )
+    # the split chart has no tilt and timing lines
+    _tilt_timing = "" if _is_split else (
+        "- **Tilt** and **Timing** show where your profit came from: holding or trading.\n"
+        "    - **Tilt** is what you’d have made by just holding your average position, without trading in and out.\n"
+        "    - **Timing** is what your trading added: holding more, less or nothing at the right moments.\n"
+        "    - If Timing ends below your initial AUM, your trading lost money, and just holding would have done better. "
+        "[Learn more](https://jebel-quant.github.io/jquantstats/#tilt--timing-attribution)\n"
+    )
     mo.md(
         f"- Initial AUM is **{_amount} {reporting_currency.value}**.\n"
         "- Daily PnL is converted at day-end.\n"
@@ -785,6 +799,8 @@ def _(aum, reporting_currency, show_split, split_by_product):
         "- The trading fee is calculated on each fill’s trade value after slippage.\n"
         "- **1 bp = 0.01%.**\n"
         f"{_split}"
+        f"{_resolution}"
+        f"{_tilt_timing}"
         # "- Enter 5 for a 5% annual risk-free rate. Sharpe and Sortino use this rate. PnL stays unchanged."
     )
 
@@ -799,7 +815,7 @@ def _(all_chunks, aum, chunk_num, slippage_bps, trading_fee_bps):
     return (df,)
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(aum, df, reporting_currency, slippage_bps, terms, trading_fee_bps):
     portfolio = Portfolio.from_backtest(
         df, terms,
@@ -826,7 +842,7 @@ def _(portfolio, reporting_currency, split_by_product):
     return daily_returns, is_split
 
 
-@app.cell
+@app.cell(hide_code=True)
 def _(daily_returns, is_split):
     # REVIEW: jquantstats 0.13.2 excludes initial equity from the running peak,
     # which can understate maximum drawdown after a first-day loss. Recheck after
@@ -863,7 +879,7 @@ def _(daily_returns, is_split):
     ])
 
 
-@app.cell(column=1, expand_output=True)
+@app.cell(column=1, hide_code=True, expand_output=True)
 def _(daily_returns, is_split, portfolio):
     # REVIEW: works around three jquantstats 0.13.2 bugs in these charts. Recheck after upgrading:
     # - drawdowns miss a loss on the first day, so the split chart starts with a day of zero returns
@@ -897,18 +913,57 @@ def _(daily_returns, is_split, portfolio):
             # one date range for all panels, with the dates below the last one
             xaxis_matches="x3", xaxis2={"matches": "x3", "showticklabels": False},
         )
-        _title = _chart.layout.annotations[1]
-        _title.y = 0.5
-        _chart.add_annotation({**_title.to_plotly_json(), "text": "Monthly Returns", "y": 0.225})
-        _note = (
-            "NAV includes slippage and trading fees. Tilt and timing show gross contributions. "
-            "The NAV and drawdown charts use individual bars. The monthly returns and the metrics table use daily returns."
+        for _name, _costs in {"NAV": "after costs", "Tilt": "before costs", "Timing": "before costs"}.items():
+            _chart.update_traces(name=f"{_name} ({_costs})", showlegend=True, selector={"name": _name})
+        # the legend goes below the NAV panel, clear of the date buttons; -1 shows the full names on hover
+        _chart.update_layout(
+            legend={"x": 0.5, "xanchor": "center", "y": 0.545, "yanchor": "top"}, hoverlabel_namelength=-1,
         )
-        if len(portfolio.assets) > 1:
-            _note = "All products combined. " + _note
-    for _bars in _chart.select_traces(selector={"type": "bar"}):
-        _bars.x = pl.Series(_bars.x).dt.offset_by("-1mo").to_numpy()
-    mo.vstack([_chart, mo.md(_note)])
+        _drawdowns = next(_chart.select_traces(selector={"name": "Drawdown"})).y
+        _months = _monthly.data[0].y
+        _lines = [("y2", "Max", max(_drawdowns), "#b91c1c", "top", "start")]
+        if len(_months) > 1:
+            # a line can sit at the edge of its panel, so its number goes on the side facing the middle to not be cut off
+            _middle = (max(*_months, 0) + min(*_months, 0)) / 2
+            _lines += [
+                ("y3", _label, _value, _color, "top" if _value > _middle else "bottom", _position)
+                for _label, _value, _color, _position in (
+                    ("Max", max(_months), "#15803d", "start"), ("Min", min(_months), "#b91c1c", "end"),
+                )
+            ]
+        else:
+            # max and min are the same with a single month, so write the number on the bar
+            _chart.update_traces(texttemplate="%{y:.2%}", textangle=0, selector={"type": "bar"})
+        for _axis, _label, _value, _color, _side, _position in _lines:
+            _chart.add_shape(
+                type="line", xref="paper", x0=0, x1=1, yref=_axis, y0=_value, y1=_value,
+                line={"dash": "dash", "color": _color, "width": 1.5},
+                label={"text": f"{_label}: {_value:.2%}", "textposition": _position, "yanchor": _side, "font": {"color": _color}},
+            )
+        _nav_title, _drawdown_title = _chart.layout.annotations
+        _nav_title.text += " (per bar)"
+        _drawdown_title.update(text=f"{_drawdown_title.text} (per bar)", y=0.5)
+        # last, because it replaces the annotations above with copies
+        _chart.add_annotation({**_drawdown_title.to_plotly_json(), "text": "Monthly Returns", "y": 0.225})
+        _note = None
+    # each month's bar covers only the days with data, because plotly draws a single bar too thin to see
+    _all_bars = list(_chart.select_traces(selector={"type": "bar"}))
+    _days = daily_returns["date"].cast(pl.Datetime)
+    for _i, _bars in enumerate(_all_bars):
+        _month_end = pl.Series(_bars.x)
+        _month = _month_end.dt.offset_by("-1mo")
+        _bar_start = _month.clip(lower_bound=_days.min())
+        _bar_end = _month_end.clip(upper_bound=_days.dt.offset_by("1d").max())
+        # in milliseconds; products share the width of the month, with a small gap between months
+        _width = (_bar_end - _bar_start).dt.total_milliseconds() * 0.9 / len(_all_bars)
+        _offset = (_bar_start - _month).dt.total_milliseconds() + _i * _width
+        _bars.update(x=_month.to_numpy(), width=_width.to_numpy(), offset=_offset.to_numpy())
+    # plotly leaves room for whole months around the bars, which squeezes a short backtest
+    _chart.update_xaxes(autorangeoptions={
+        "clipmin": _returns["date"].min() if is_split else _days.min(),
+        "clipmax": _days.dt.offset_by("1d").max(),
+    })
+    mo.vstack([_chart, *([mo.md(_note)] if _note else [])])
 
 
 if __name__ == "__main__":
