@@ -1,3 +1,59 @@
+## [0.0.28](https://github.com/PFund-Software-Ltd/pfund/compare/v0.0.27...v0.0.28) - 2026-12-25
+
+### 🚀 Features
+
+- *(hub)* Show a sample backtest when backtest_analysis is opened without parameters
+- *(hub)* Add a molab badge, full metrics table and light theme to backtest_analysis
+- *(hub)* Support event-driven backtests in backtest_analysis
+- *(hub)* Support several products in backtest_analysis
+- *(hub)* Explain tilt and timing and mark the extremes in backtest_analysis
+- *(hub)* Add export_html() and host, port and headless to analyze()
+- *(hub)* Add dataset splits and template settings to backtest_analysis
+
+### 🐛 Bug Fixes
+
+- *(hub)* Show the charts in a second column in molab's preview
+- *(hub)* Widen the notebook columns with the window in the app and the exported page
+- *(hub)* Stop the legend from covering the drawdown title in backtest_analysis
+- *(backtest)* Keep an unnamed simulated account's name across re-runs
+- *(backtest)* Correct the numba install hint ([#9](https://github.com/PFund-Software-Ltd/pfund/pull/9))
+
+### 📚 Documentation
+
+- Add WASM marimo notebook for the project website
+- Show the architecture diagram on the website's landing page
+- Shorten README.py's code lines so they don't wrap in the website's notebook
+- Use the README headline as the website's title, descriptions and thumbnail tagline
+- Say live trading will only support Hyperliquid in the near term
+- Update svg
+- Update README
+- Add concept pages, quickstart, and command and config references
+- Smooth the backtest loop animation in the architecture diagram
+- Add a backtest analysis section to the README
+- Add a backtest analysis section to the quickstart
+- Make the link to the sample backtest analysis more obvious
+- Remove the placeholder index pages
+- *(stores)* Finalize the design of the saved trading df
+
+### 🚜 Refactor
+
+- *(backtest)* Break the import cycle between the backtest mixins ([#12](https://github.com/PFund-Software-Ltd/pfund/pull/12))
+
+### 🧪 Testing
+
+- *(readme)* Run the vectorized backtesting quick start ([#13](https://github.com/PFund-Software-Ltd/pfund/pull/13))
+
+### ⚙️ Miscellaneous Tasks
+
+- Export the official notebooks to web pages on deploy
+- Take a screenshot of each exported notebook page
+
+### 💼 Other
+
+- *(deps)* Bump apscheduler to 3.11.4 and refresh lockfiles
+- Refresh molab session files of the official notebooks on commit
+- Declare direct dependencies and check them with deptry in CI ([#10](https://github.com/PFund-Software-Ltd/pfund/pull/10))
+
 ## [0.0.27](https://github.com/PFund-Software-Ltd/pfund/compare/v0.0.26...v0.0.27) - 2026-12-19
 
 ### 🐛 Bug Fixes
