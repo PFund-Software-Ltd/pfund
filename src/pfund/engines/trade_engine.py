@@ -33,6 +33,7 @@ from pfund_blocks.entities.positions.position_update import PositionUpdate
 from pfund_blocks.entities.trades.trade_update import TradeUpdate
 from pfund_blocks.enums import DataCategory
 from pfund_blocks.enums.env import Environment
+from pfund_kit.utils import get_notebook_type
 
 from pfund.data_config import get_default_io
 from pfund.engines.base_engine import BaseEngine
@@ -81,6 +82,14 @@ class TradeEngine(
 
         if _env not in (Environment.SANDBOX, Environment.PAPER, Environment.LIVE):
             raise ValueError(f"environment {_env} is not supported")
+
+        # NOTE: re-running a cell replaces the engine, and a notebook can start one by itself (e.g. when opened),
+        # as a script the same notebook file runs once
+        if get_notebook_type() is not None:
+            raise RuntimeError(
+                "TradeEngine can't run in a notebook, run the file as a script instead, "
+                + "e.g. `python my_strategy.py` (a marimo notebook is also a script)"
+            )
 
         super().__init__(
             env=env,

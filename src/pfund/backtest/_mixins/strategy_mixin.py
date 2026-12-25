@@ -258,6 +258,15 @@ class BacktestStrategyMixin(BacktestMixin):
 
     add_market_data = add_data
 
+    def _requires_account(self) -> bool:
+        """Vectorized backtesting never uses an account, so adding one is optional.
+
+        Overrides BaseStrategy._requires_account() at runtime, same as add_account().
+        """
+        if self.backtest_mode == BacktestMode.VECTORIZED:
+            return False
+        return cast("BaseStrategy", super())._requires_account()
+
     def add_account(self, account: SimulatedAccount) -> SimulatedAccount:
         """Same as BaseStrategy.add_account(), but only accepts a SimulatedAccount in backtesting.
 

@@ -25,7 +25,8 @@ class SimulatedAccount(BaseAccount):
         """
         Args:
             venue: The trading venue being simulated, e.g. "BYBIT".
-            name: The name of the account.
+            name: The name of the account. If empty, it is set together with env,
+                e.g. "BYBITSimulatedAccount" in env=BACKTEST, "SimulatedAccount-1" in env=SANDBOX.
             env: The environment the account is in, only env=BACKTEST or env=SANDBOX.
                 If None, it is set internally by the engine when the account is added.
             balances: Starting balance per currency, e.g. {"USDT": 10_000}.
@@ -43,6 +44,17 @@ class SimulatedAccount(BaseAccount):
         super().__init__(venue=venue, name=name, env=env)
 
     @override
+    def _get_default_name(self) -> str:
+        if self._env is None:
+            return ""  # the default depends on env, so it's set in _set_env()
+        elif self._env == Environment.BACKTEST:
+            # NOTE: no counter: the name is part of the strategy's _component_sha256,
+            # so it must stay the same when a notebook cell is re-run
+            return f"{self._venue}{self.__class__.__name__}"
+        else:
+            return super()._get_default_name()
+
+    @override
     def _set_env(self, env: Environment | str):
         if self._env is not None:
             raise ValueError(f"{self!r} already has env={self._env}, cannot set {env=}")
@@ -52,6 +64,7 @@ class SimulatedAccount(BaseAccount):
                 f"{self.__class__.__name__} only supports env=BACKTEST or env=SANDBOX, got {env=}"
             )
         self._env = _env
+        self._name = self._name or self._get_default_name()
 
     # NOTE: a simulated account has no credentials
     @override

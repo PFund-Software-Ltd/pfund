@@ -313,11 +313,15 @@ class BaseStrategy(ComponentMixin, ABC, metaclass=MetaStrategy):
             )
         return [self.name] if self.is_substrategy() else ["signal"]
 
+    def _requires_account(self) -> bool:
+        """A sub-strategy can't add accounts, its orders go through its parent."""
+        return not self.is_substrategy()
+
     def _gather(self) -> None:
         if not self._is_gathered:
             self.add_accounts()
             self.add_strategies()
-            if not self.is_substrategy() and not self._accounts:
+            if self._requires_account() and not self._accounts:
                 raise RuntimeError(f"{self.name} must have at least one account")
             super()._gather()
             self.set_signal_cols(self._get_default_signal_cols(num_cols=1))
