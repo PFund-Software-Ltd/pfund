@@ -112,5 +112,27 @@ asyncio_default_fixture_loop_scope = "function"
 timeout = "300"
 timeout_method = "thread"
 
+# only used by `pytest --cov`, i.e. `pixi run test-cov`
+[tool.coverage.run]
+branch = true
+source = ["src/pfund"]
+omit = [
+    # compiled by numba, so coverage can't see their lines run; tests/unit/backtest/ tests them
+    "src/pfund/backtest/*_backtest_kernel.py",
+    # deprecated code kept for reference, not maintained
+    "**/*_DEPRECATED.py",
+    "**/*_DEPRECATED/**",
+    # marimo notebooks and the scripts creating their sample data, not package code
+    "src/pfund/hub/notebooks/*",
+    "src/pfund/hub/samples/*",
+]
+
+[tool.coverage.report]
+# many folders have no __init__.py, without this their files are left out if no test imports them
+include_namespace_packages = true
+# a bit below the coverage when it was added (74%), raise it as coverage grows
+fail_under = 72
+exclude_also = ["if TYPE_CHECKING:"]
+
 [tool.ruff]
 extend = "afterpython/ruff.toml"
