@@ -46,12 +46,12 @@ def analyze(
     show=True (default): every template is launched as its own `marimo run --sandbox` (or `marimo edit --sandbox`) server,
     i.e. in an isolated env built by uv from the notebook's PEP 723 header, so each notebook brings
     its own dependencies. This call blocks until every server has exited, e.g. shut down from
-    marimo's UI; Ctrl+C stops all of them. The parameters are passed as the
-    notebook's "--key=value" CLI args; read them in the notebook with pf.hub.load_params(__file__),
-    which keeps str values such as "007" as str (`mo.cli_args()` alone would turn it into 7).
+    marimo's UI; Ctrl+C stops all of them. The parameters and settings are
+    passed as the notebook's "--key=value" CLI args; read them in the notebook with pf.hub.load_params(__file__)
+    and pf.hub.load_settings(__file__), which keep str values such as "007" as str (`mo.cli_args()` alone would turn it into 7).
 
     show=False (programmatic use): no notebook is opened and no sandbox is used. Each template
-    is imported in the current environment and its compute_metrics(**template.params) is called,
+    is imported in the current environment and its compute_metrics() is called, see pf.Template.compute_metrics(),
     e.g. by an agent or an optimization loop:
 
         templates = [pf.Template("pfund_official/backtest_analysis", params={...}), ...]
@@ -106,7 +106,6 @@ def analyze(
             + "Install it with: pip install marimo"
         )
 
-    from pfund.hub.parameter import _encode_parameter
     from pfund.hub.template import Template
 
     if isinstance(templates, (Template, str)):
@@ -124,16 +123,13 @@ def analyze(
             template._check_dependencies()
         for template in resolved:
             template._warn_if_third_party()
-        return [template._compute_metrics() for template in resolved]
+        return [template.compute_metrics() for template in resolved]
 
     for template in resolved:
         template._warn_if_third_party()
     servers: list[subprocess.Popen[bytes]] = []
     try:
         for i, template in enumerate(resolved):
-            notebook_args = [
-                f"--{k}={_encode_parameter(v)}" for k, v in template.params.items()
-            ]
             servers.append(
                 subprocess.Popen(
                     [
@@ -148,7 +144,7 @@ def analyze(
                         *(["--headless"] if headless else []),
                         str(template.path),
                         "--",
-                        *notebook_args,
+                        *template._cli_args,
                     ],
                     # own process group, so _stop_server() can stop its uv and kernel processes too
                     start_new_session=True,

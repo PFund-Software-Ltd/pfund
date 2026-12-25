@@ -8,21 +8,20 @@ if TYPE_CHECKING:
     from pfund.backtest._mixins.backtest_mixin import BacktestMixin
     from pfund.components.strategies.strategy_base import BaseStrategy
 
-import posixpath
-
 from pfund_blocks.enums.env import Environment
 
 
 def get_backtest_params(strategy: BaseStrategy) -> dict[str, str]:
-    """The parameters locating a strategy's saved backtest df, for templates analyzing it.
+    """The parameters locating a strategy's saved backtest dfs, for templates analyzing them.
 
-    Call it after strategy.save_df(), inside the same engine.use_split(), since the split in use
-    is part of where the backtest df is stored:
+    Call it after strategy.save_df(). Under dataset splits, save the splits to analyze first, there is
+    one backtest df per split. The parameters are the same for all of them, the template picks which to show:
 
-        with engine.use_split("test"):
-            strategy.update_df(strategy.backtest(strategy.X))
-            strategy.save_df()
-            params = pf.hub.get_backtest_params(strategy)
+        for part in ("train", "val", "test"):
+            with engine.use_split(part):
+                strategy.update_df(strategy.backtest(strategy.X))
+                strategy.save_df()
+        params = pf.hub.get_backtest_params(strategy)
 
     pf.Template("pfund_official/backtest_analysis", strategy) calls it for you.
     Any template declaring the same parameters can take its result.
@@ -35,8 +34,8 @@ def get_backtest_params(strategy: BaseStrategy) -> dict[str, str]:
         - strategy: the strategy's name.
         - engine: the engine's name.
         - project, run: the run the backtest df is stored in, e.g. "default_project", "default_run".
-        - split: the dataset split in use as "<recipe>_<split_resolution>/<part>[/fold=<n>]",
-          e.g. "721_1d/test", "WalkForward_1d/val/fold=3".
+        - dataset_splits: how the dataset is split, as "<recipe>_<split_resolution>",
+          e.g. "721_1d", "WalkForward_1d", or "100_1d" without dataset splits.
         - mode: the backtest mode, "vectorized" or "event_driven".
         - datalake_path: the lakehouse root the engine's dir is in, i.e. pfund's data_path,
           or the base_path of the engine settings' datalake if one was given.
@@ -44,7 +43,6 @@ def get_backtest_params(strategy: BaseStrategy) -> dict[str, str]:
     Raises:
         TypeError: If `strategy` is not a strategy.
         ValueError: If the strategy is not backtesting.
-        RuntimeError: If no dataset split is in use, see engine.use_split().
     """
     from pfund._pfeed_source.base.data_model import PFundBaseDataModel
 
@@ -58,10 +56,7 @@ def get_backtest_params(strategy: BaseStrategy) -> dict[str, str]:
         )
     backtest_strategy = cast("BacktestMixin", strategy)
     context = backtest_strategy.context
-    # raises outside engine.use_split(), like save_df()
-    _ = backtest_strategy.active_split
-    split_dir, *split_rest = backtest_strategy._get_split_relative_path().parts
-    split = posixpath.join(split_dir.removeprefix("split="), *split_rest)
+    split_dir = backtest_strategy._get_split_relative_path().parts[0]
 
     mtflow_run = context.mtflow_run
     project, run = (
@@ -84,7 +79,7 @@ def get_backtest_params(strategy: BaseStrategy) -> dict[str, str]:
         "engine": context.name,
         "project": project.lower(),
         "run": run.lower(),
-        "split": split,
+        "dataset_splits": split_dir.removeprefix("split="),
         "mode": backtest_strategy.backtest_mode.lower(),
         "datalake_path": datalake_path,
     }

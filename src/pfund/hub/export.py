@@ -18,8 +18,8 @@ def export_html(
 
     The notebook runs in an isolated env, like in pf.analyze(). The file can be opened without
     pfund, but needs internet, because it loads marimo's page code from a CDN. Charts stay
-    interactive, but controls such as inputs and dropdowns do nothing and keep their default
-    values, because no Python runs behind the page.
+    interactive, but controls such as inputs and dropdowns do nothing and keep the values of
+    the template's settings, because no Python runs behind the page.
 
     Args:
         template: The notebook to export, see pf.Template, or just its name if it needs no parameters.
@@ -42,7 +42,6 @@ def export_html(
     import sys
     import tempfile
 
-    from pfund.hub.parameter import _encode_parameter
     from pfund.hub.template import Template
 
     if importlib.util.find_spec("marimo") is None:
@@ -78,7 +77,7 @@ def export_html(
                 f"--output={tmp_path}",
                 str(notebook_path),
                 "--",
-                *(f"--{k}={_encode_parameter(v)}" for k, v in template.params.items()),
+                *template._cli_args,
             ],
             check=False,
         )

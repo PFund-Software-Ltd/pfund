@@ -16,6 +16,13 @@
 ## Event-Driven Backtesting
 
 ## Using Dataset Splits
+```python
+for part in ("train", "val", "test"):
+    with engine.use_split(part):
+        strategy.update_df(strategy.backtest(strategy.X))
+        strategy.save_df()
+pf.Template("pfund_official/backtest_analysis", params=strategy)
+```
 
 ## Engine Settings
 

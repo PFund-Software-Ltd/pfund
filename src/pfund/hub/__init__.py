@@ -8,6 +8,7 @@ from pathlib import Path
 from pfund.hub.component_params import get_backtest_params
 from pfund.hub.export import export_html
 from pfund.hub.parameter import get_template_parameters, load_params
+from pfund.hub.setting import get_template_settings, load_settings
 
 __all__ = [
     "copy_template",
@@ -15,7 +16,9 @@ __all__ = [
     "export_html",
     "get_backtest_params",
     "get_template_parameters",
+    "get_template_settings",
     "load_params",
+    "load_settings",
 ]
 
 # Root package holding the bundled, official notebooks: pfund.hub.notebooks.<group>.<name>.py
@@ -29,11 +32,17 @@ _TEMPLATE_STUB = """# /// script
 # ]
 #
 # # Parameters this notebook accepts from pf.analyze(), read with pf.hub.load_params(__file__).
+# # They are what to analyze, i.e. they identify the data.
 # # Uncomment to declare them; without this table the notebook accepts any parameters.
 # # Types: str, int, float, bool.
 # # [tool.pfund.parameters]
 # # component_name = { type = "str", required = true }
-# # risk_free_rate = { type = "float", default = 0.0 }
+#
+# # Settings of this notebook, read with pf.hub.load_settings(__file__).
+# # They are how to analyze it, e.g. the initial values of the notebook's controls, and always optional.
+# # Uncomment to declare them; a setting without a default is None unless it is passed.
+# # [tool.pfund.settings]
+# # risk_free_rate = { type = "float", default = 0.0, description = "annual risk-free rate" }
 # ///
 import marimo
 
@@ -47,23 +56,24 @@ with app.setup:
     # parameters passed by pf.analyze(), declared in [tool.pfund.parameters] in the header above;
     # empty when the notebook is imported instead of run by marimo
     params = pf.hub.load_params(__file__)
+    # declared in [tool.pfund.settings] in the header above
+    settings = pf.hub.load_settings(__file__)
 
 
 @app.function
-def compute_metrics(params) -> dict:
+def compute_metrics(params: dict, settings: dict) -> dict:
     \"\"\"Compute this template's metrics: the template's entry point for programmatic use.
 
-    pf.analyze(..., show=False) imports this notebook without opening it, calls
-    compute_metrics(**template.params) and returns its result. The cells below call it too,
-    with `params`, so the notebook and programmatic use share the same computation.
+    template.compute_metrics() imports this notebook without opening it, calls
+    compute_metrics(params=template.params, settings=template.settings) and returns its result.
 
     Guidelines:
-        - Take each parameter declared in [tool.pfund.parameters] as a keyword argument,
-          with the same default, e.g. `def compute_metrics(run_name: str, slippage: float = 0.0)`.
+        - Do not read UI elements: if a UI control should change the result, declare it as a setting
+          and use the setting as the control's initial value.
         - Use only names from the setup cell and other @app.function's (marimo's rule for
           functions reusable outside the notebook): put every import in the setup cell.
-        - Do not read UI elements: if a UI control should change the result,
-          make it a parameter and pass the control's value in from a cell.
+        - Put calculations the cells need too in other @app.function's and call them from both,
+          so the notebook and programmatic use give the same results.
         - Return the results as a dict, e.g. {"sharpe_ratio": 1.2, "max_drawdown": -0.18}.
     \"\"\"
     return {}

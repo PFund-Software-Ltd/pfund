@@ -70,7 +70,7 @@ def get_template_parameters(path: str | Path) -> dict[str, dict[str, object]] | 
     return metadata.get("tool", {}).get("pfund", {}).get("parameters")
 
 
-# Python types a template can declare a parameter as, e.g. `{ type = "float" }`
+# Python types a template can declare a parameter or setting as, e.g. `{ type = "float" }`
 _PARAMETER_TYPES: dict[str, type] = {
     "str": str,
     "int": int,
@@ -83,8 +83,9 @@ def _validate_parameters(
     path: str | Path,
     spec: dict[str, dict[str, object]],
     parameters: Mapping[str, object],
+    kind: str = "parameter",
 ) -> None:
-    """Check `parameters` against a template's declared `spec`.
+    """Check `parameters` against a template's declared `spec`. `kind` is what the errors call them.
 
     Raises:
         ValueError: If a parameter is not declared, a required one is missing,
@@ -100,12 +101,12 @@ def _validate_parameters(
         type_name = param.get("type", "str")
         if type_name not in _PARAMETER_TYPES:
             raise ValueError(
-                f"{path} declares parameter {name!r} with unknown type {type_name!r}, "
+                f"{path} declares {kind} {name!r} with unknown type {type_name!r}, "
                 + f"expected one of {list(_PARAMETER_TYPES)}"
             )
         if name not in parameters:
             if param.get("required", False):
-                raise ValueError(f"{path} requires parameter {name!r}")
+                raise ValueError(f"{path} requires {kind} {name!r}")
             continue
         value = parameters[name]
         expected = _PARAMETER_TYPES[str(type_name)]
@@ -121,7 +122,7 @@ def _validate_parameters(
         )
         if not is_valid:
             raise TypeError(
-                f"parameter {name!r} of {path} must be {type_name}, got {type(value).__name__} ({value!r})"
+                f"{kind} {name!r} of {path} must be {type_name}, got {type(value).__name__} ({value!r})"
             )
 
 
@@ -164,6 +165,41 @@ def _decode_parameter(value: object) -> object:
     return value
 
 
+def _read_cli_args() -> dict[str, object] | None:
+    """Read the parameters and settings passed to the running notebook, None if it is imported instead of run by marimo.
+
+    It is imported by template.compute_metrics(), which passes them to the notebook's compute_metrics() directly.
+    """
+    import marimo as mo
+    from marimo._runtime.context import ContextNotInitializedError
+
+    try:
+        cli_args = mo.cli_args()
+    except ContextNotInitializedError:
+        return None
+    return {name: _decode_parameter(value) for name, value in cli_args.items()}
+
+
+def _select_declared(
+    values: dict[str, object], spec: dict[str, dict[str, object]]
+) -> dict[str, object]:
+    """Select the CLI args declared in `spec`, with their declared types where marimo changed them."""
+    # CLI args the notebook does not declare are ignored, e.g. the "" key marimo reads from a bare "--"
+    values = {name: value for name, value in values.items() if name in spec}
+    for name, value in values.items():
+        type_name = spec[name].get("type", "str")
+        # e.g. "--name=007" typed by hand (not via pf.analyze) arrives as 7; the leading zeros are lost
+        if type_name == "str" and isinstance(value, int | float):
+            values[name] = str(value)
+        elif (
+            type_name == "float"
+            and isinstance(value, int)
+            and not isinstance(value, bool)
+        ):
+            values[name] = float(value)
+    return values
+
+
 def load_params(path: str | Path) -> dict[str, Any]:
     """Read the parameters passed to a notebook by pf.analyze(), from inside that notebook.
 
@@ -184,34 +220,16 @@ def load_params(path: str | Path) -> dict[str, Any]:
         ValueError: If a required parameter is missing.
         TypeError: If a value does not match its declared type.
     """
-    import marimo as mo
-    from marimo._runtime.context import ContextNotInitializedError
-
-    try:
-        cli_args = mo.cli_args()
-    except ContextNotInitializedError:
-        # the notebook is imported, not run by marimo, e.g. by pf.analyze(..., show=False),
-        # which passes the parameters to compute_metrics() directly
+    values = _read_cli_args()
+    if values is None:
         return {}
-    values = {name: _decode_parameter(value) for name, value in cli_args.items()}
     spec = get_template_parameters(path)
     if spec is None:
-        return values
-    # CLI args the notebook does not declare are ignored, e.g. the "" key marimo reads from a bare "--"
-    values = {name: value for name, value in values.items() if name in spec}
-    for name, param in spec.items():
-        if name not in values:
-            continue
-        value, type_name = values[name], param.get("type", "str")
-        # e.g. "--name=007" typed by hand (not via pf.analyze) arrives as 7; the leading zeros are lost
-        if type_name == "str" and isinstance(value, int | float):
-            values[name] = str(value)
-        elif (
-            type_name == "float"
-            and isinstance(value, int)
-            and not isinstance(value, bool)
-        ):
-            values[name] = float(value)
+        from pfund.hub.setting import get_template_settings
+
+        settings = get_template_settings(path)
+        return {name: value for name, value in values.items() if name not in settings}
+    values = _select_declared(values, spec)
     _validate_parameters(path, spec, values)
     params = dict(values)
     for name, param in spec.items():

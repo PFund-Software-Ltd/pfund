@@ -15,10 +15,12 @@ from pathlib import Path
 from pfund.hub import _NOTEBOOKS_ROOT
 from pfund.hub.component_params import get_backtest_params
 from pfund.hub.parameter import (
+    _encode_parameter,
     _read_script_metadata,
     _validate_parameters,
     get_template_parameters,
 )
+from pfund.hub.setting import _resolve_settings
 
 # Group of the templates bundled with and reviewed by pfund, e.g. "pfund_official/backtest_analysis"
 _OFFICIAL_GROUP = "pfund_official"
@@ -39,13 +41,24 @@ _warned_paths: set[Path] = set()
 
 
 class Template:
-    """An analytics notebook template together with the parameters to open it with, see pf.analyze().
+    """An analytics notebook template together with its parameters and settings.
 
-    The parameters are checked against the template's declared `[tool.pfund.parameters]`
-    when the Template is created, so a mistake fails here, before any notebook is opened.
+    Open it with pf.analyze(template), or get its metrics without opening it with template.compute_metrics().
+
+    - params: what to analyze. They identify the data, e.g. which strategy, engine and run. They usually come
+      from your component, and the notebook can't change them.
+    - settings: how to analyze it. They are choices about the same data, e.g. the dataset split, initial AUM
+      or costs. They are always optional, and the notebook's controls start from them.
+
+    As a rule of thumb, if the notebook has a control for it, it is a setting.
+
+    Both are checked against what the template declares in its header, `[tool.pfund.parameters]` and
+    `[tool.pfund.settings]`, when the Template is created, so a mistake fails here, before any notebook is opened.
+    See the available settings with pf.hub.get_template_settings(name).
 
     Examples:
-        pf.Template("pfund_official/backtest_analysis", strategy)  # inside engine.use_split()
+        pf.Template("pfund_official/backtest_analysis", strategy)
+        pf.Template("pfund_official/backtest_analysis", strategy, settings={"split": "val", "slippage_bps": 5})
         pf.Template("pfund_official/backtest_analysis", pf.hub.get_backtest_params(strategy))
         pf.Template("my_experiment/my_template.py", {"threshold": 0.5})
     """
@@ -54,6 +67,7 @@ class Template:
         self,
         name: str,
         params: dict[str, str | int | float | bool] | BaseStrategy | None = None,
+        settings: dict[str, str | int | float | bool | None] | None = None,
     ) -> None:
         """
         Args:
@@ -66,12 +80,14 @@ class Template:
                 otherwise any parameters are accepted.
                 An official template also takes the component it analyzes, e.g. a strategy,
                 and builds its parameters from it, e.g. with pf.hub.get_backtest_params().
+            settings: The template's settings to change, the others keep their default.
+                The notebook reads them with pf.hub.load_settings(__file__).
 
         Raises:
             FileNotFoundError: If `name` is neither a notebook file nor a bundled template.
             TypeError: If a component is passed to a template that can't build its parameters from one.
-            ValueError: If a parameter is not declared, or a required one is missing.
-            TypeError: If a parameter's value does not match its declared type.
+            ValueError: If a parameter or setting is not declared, or a required parameter is missing.
+            TypeError: If the value of a parameter or setting does not match its declared type.
         """
         self.name = name
         self.path = self._resolve_path(name)
@@ -86,6 +102,14 @@ class Template:
         self.spec = get_template_parameters(self.path)
         if self.spec is not None:
             _validate_parameters(self.path, self.spec, self.params)
+            defaults = {
+                name: param["default"]
+                for name, param in self.spec.items()
+                if "default" in param
+            }
+            self.params = defaults | self.params
+        # every declared setting, None if it is not given and has no default
+        self.settings = _resolve_settings(self.path, settings or {})
 
     @staticmethod
     def _resolve_path(name: str) -> Path:
@@ -202,16 +226,39 @@ class Template:
             message += "\n\n" + _THIRD_PARTY_WARNING.format(packages="above")
         raise ImportError(message)
 
-    def _compute_metrics(self) -> Any:
-        """Import the notebook (no UI, no server) and return compute_metrics(**self.params).
+    @property
+    def _cli_args(self) -> list[str]:
+        """The parameters and settings as the "--key=value" CLI args the notebook is run with."""
+        values = self.params | self.settings
+        return [
+            f"--{name}={_encode_parameter(value)}"
+            for name, value in values.items()
+            if value is not None
+        ]
+
+    def compute_metrics(self) -> Any:
+        """Compute the template's metrics without opening the notebook.
+
+        The notebook is imported in the current environment (no UI, no server), which must have the packages
+        its PEP 723 header requires, and its compute_metrics(params, settings) is called.
 
         A fresh module is loaded on every call and never added to sys.modules, so the same template
         used twice with different parameters never shares state.
 
+        Examples:
+            template = pf.Template("pfund_official/backtest_analysis", strategy, settings={"split": "val"})
+            template.compute_metrics()
+
+        Returns:
+            The result of the notebook's compute_metrics(), e.g. {"Sharpe": 0.62, ...}.
+
         Raises:
+            ImportError: If the current environment lacks the template's packages.
             NotImplementedError: If the template defines no compute_metrics(), i.e. it can only be
                 opened as a notebook.
         """
+        self._check_dependencies()
+        self._warn_if_third_party()
         module_name = f"_pfund_template_{self.path.stem}"
         spec = importlib.util.spec_from_file_location(module_name, self.path)
         if spec is None or spec.loader is None:
@@ -224,7 +271,7 @@ class Template:
                 f"pf.Template({self.name!r}) defines no compute_metrics(), "
                 + "so it can only be opened as a notebook (show=True)"
             )
-        return compute_metrics(**self.params)
+        return compute_metrics(params=self.params, settings=self.settings)
 
     def __repr__(self) -> str:
-        return f"Template({self.name!r}, params={self.params!r})"
+        return f"Template({self.name!r}, params={self.params!r}, settings={self.settings!r})"
