@@ -4,7 +4,7 @@
 #     "marimo==0.26.1",
 #     # NOT installed here in the browser: pfund-blocks requires msgspec>=0.23.0, but marimo has already loaded
 #     # msgspec 0.20.0, so micropip would reject the whole install; the emscripten cell installs them with deps=False
-#     "pfund==0.0.27 ; sys_platform != 'emscripten'",
+#     "pfund==0.0.28 ; sys_platform != 'emscripten'",
 #     # pin the transitive deps too: micropip resolves `>=` at every page load, so they'd drift
 #     "pfeed==0.0.27 ; sys_platform != 'emscripten'",
 #     # the download path itself (pfund auto-downloads missing data through pfeed)
@@ -68,7 +68,7 @@ async def _():
                 "pfund-bybit==0.0.5",
                 "pfeed==0.0.27",
                 "pfeed-bybit==0.0.4",
-                "pfund==0.0.27",
+                "pfund==0.0.28",
             ],
             deps=False,
         )

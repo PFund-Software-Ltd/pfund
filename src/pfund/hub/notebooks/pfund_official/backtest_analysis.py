@@ -2,7 +2,7 @@
 # requires-python = ">=3.13"
 # dependencies = [
 #     "marimo==0.26.1",
-#     "pfund==0.0.27",
+#     "pfund==0.0.28",
 #     "pfeed==0.0.27",
 #     "pfund-kit==0.1.27",
 #     "pfund-blocks==0.0.8",
