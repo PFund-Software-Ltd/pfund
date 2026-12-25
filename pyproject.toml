@@ -44,6 +44,17 @@ dependencies = [
     # "mtflow>=0.0.1.dev2",
     "apscheduler>=3.11.4",
     "numba>=0.68.1 ; sys_platform != 'emscripten'",
+    # also required by pfeed, pfund-kit or pfund-blocks, but imported by pfund too, so declared here;
+    # keep the versions and markers in line with theirs
+    "polars>=2.2.0 ; sys_platform != 'emscripten'",
+    "narwhals>=2.31.0 ; sys_platform != 'emscripten'",
+    "pyzmq>=27.3.0 ; sys_platform != 'emscripten'",
+    "numpy>=2.5.0 ; sys_platform != 'emscripten'",
+    "pydantic>=2.14.4",
+    "msgspec>=0.23.0",
+    "click>=8.5.0",
+    "rich>=15.0.0",
+    "packaging>=26.1",
 ]
 
 [project.optional-dependencies]
@@ -111,6 +122,37 @@ asyncio_default_fixture_loop_scope = "function"
 # "thread" because "signal" can't interrupt code blocked in C; it os._exit()s the xdist worker (no teardown)
 timeout = "300"
 timeout_method = "thread"
+
+# checks that every imported package is declared: `uv run --all-extras --with deptry deptry src`
+[tool.deptry]
+extend_exclude = [
+    # marimo notebooks declare their own dependencies in their header
+    "src/pfund/hub/notebooks/",
+    # scripts creating the notebooks' sample data, not package code
+    "src/pfund/hub/samples/",
+]
+
+# imported without being declared, on purpose. A package is in both lists if it's reported as
+# missing (DEP001) or as transitive (DEP003), depending on what else is installed
+[tool.deptry.per_rule_ignores]
+DEP001 = [
+    "pandas",  # only imported for a pandas dataframe, i.e. the user has it
+    "ray",  # the "ray" extra installs it through pfeed[ray]
+    "marimo",  # only needed by pf.analyze() and pf.hub, which say how to install it
+    "graphviz",  # only needed by the debugging helper show_zmq_graph()
+    "mtflow",  # not released yet, see the commented out dependency above
+    "jax",  # only imported by _jax_model.py, which pfund does not export yet
+    "equinox",
+    "flax",
+]
+DEP002 = [
+    "pfund-bybit",  # a plugin, loaded by name, see pfund.__getattr__()
+]
+DEP003 = [
+    "pandas",
+    "ray",
+    "marimo",
+]
 
 [tool.ruff]
 extend = "afterpython/ruff.toml"

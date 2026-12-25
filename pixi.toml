@@ -51,6 +51,15 @@ pfeed = ">=0.0.27"
 # mtflow = ">=0.0.1.dev2"
 apscheduler = ">=3.11.4"
 numba = ">=0.68.1"
+polars = ">=2.2.0"
+narwhals = ">=2.31.0"
+pyzmq = ">=27.3.0"
+numpy = ">=2.5.0"
+pydantic = ">=2.14.4"
+msgspec = ">=0.23.0"
+click = ">=8.5.0"
+rich = ">=15.0.0"
+packaging = ">=26.1"
 
 [feature.optional.pypi-dependencies]
 # TODO: remove the env-markers when ray supports python 3.15
