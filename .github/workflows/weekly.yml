@@ -1,0 +1,98 @@
+name: Weekly
+
+# Checks that can start failing without any change in this repo, so they run on a schedule, not on every push.
+# Based on rhiza's weekly workflow (https://github.com/jebel-quant/rhiza), with the tests run by pixi.
+
+on:
+  schedule:
+    - cron: '0 8 * * 1'  # Mondays at 08:00 UTC
+  workflow_dispatch:  # Allow manual runs from Actions tab
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Job 1: Newest Dependencies
+  # Ignores pixi.lock and tests with the newest versions that pixi.toml allows,
+  # i.e. what a user gets from a fresh install. The updated lock file is not committed.
+  test-newest-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        environment: ['py313', 'py314', 'py315']
+      fail-fast: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up pixi
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.86.0
+          # only install pixi itself, the locked environment is not needed
+          run-install: false
+
+      - name: Update to the newest dependencies
+        # prints what changed compared to pixi.lock
+        run: pixi update --no-install
+
+      - name: Run tests with pixi
+        run: pixi run -e ${{ matrix.environment }} test
+
+  # Job 2: Dependency Advisories
+  # Checks the versions in uv.lock against the known vulnerabilities on PyPI.
+  # If one has no fixed version yet, add `--ignore-vuln <ID>` with the reason in a comment.
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Export the locked dependencies
+        # --frozen: audit uv.lock as it is, don't resolve again
+        run: >-
+          uv export --frozen --all-extras --all-groups --no-emit-project
+          --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+
+      - name: Audit them
+        # --disable-pip: the export is complete and has hashes, so nothing needs to be installed
+        run: uvx pip-audit --disable-pip -r "$RUNNER_TEMP/requirements.txt"
+
+  # Job 3: README Links
+  links:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # 429 (too many requests) means the site is up
+      LYCHEE_ARGS: --verbose --no-progress --accept 200,206,429 README.md
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Check links
+        id: links
+        uses: lycheeverse/lychee-action@v2.9.0
+        with:
+          args: ${{ env.LYCHEE_ARGS }}
+          fail: false
+
+      - name: Wait before checking again
+        # a site can be down for a moment, only links that fail twice fail the job
+        if: steps.links.outputs.exit_code != '0'
+        run: sleep 60
+
+      - name: Check links again
+        if: steps.links.outputs.exit_code != '0'
+        uses: lycheeverse/lychee-action@v2.9.0
+        with:
+          args: ${{ env.LYCHEE_ARGS }}
+          fail: true

@@ -1,0 +1,50 @@
+name: CodeQL
+
+# Security scanning of the Python code and the GitHub Actions workflows.
+# Results: Security tab -> Code scanning
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: '27 1 * * 1'  # Mondays, new queries can find problems in unchanged code
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write  # upload the results to code scanning
+      contents: read
+    strategy:
+      matrix:
+        language: ['python', 'actions']
+      fail-fast: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          # both languages are scanned from source, nothing has to be built
+          build-mode: none
+
+      - name: Run the analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
