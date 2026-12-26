@@ -1,4 +1,4 @@
-# ty: ignore  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
+# ty: ignore[invalid-argument-type,missing-attribute]  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, cast, override
