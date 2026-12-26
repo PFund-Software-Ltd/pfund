@@ -1,0 +1,29 @@
+name: CodeQL
+
+# Security scanning of the Python code and the GitHub Actions workflows.
+# The steps live in rhiza's reusable workflow (https://github.com/jebel-quant/rhiza), pinned to a release;
+# Dependabot (github-actions) proposes new versions.
+# Results: Security tab -> Code scanning
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    - cron: '27 1 * * 1'  # Mondays, new queries can find problems in unchanged code
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    uses: jebel-quant/rhiza/.github/workflows/rhiza_codeql.yml@v1.17.0
+    permissions:
+      security-events: write  # upload the results to code scanning
+      packages: read
+      actions: read
+      contents: read
