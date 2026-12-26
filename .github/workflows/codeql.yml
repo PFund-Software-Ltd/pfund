@@ -1,8 +1,6 @@
 name: CodeQL
 
 # Security scanning of the Python code and the GitHub Actions workflows.
-# The steps live in rhiza's reusable workflow (https://github.com/jebel-quant/rhiza), pinned to a release;
-# Dependabot (github-actions) proposes new versions.
 # Results: Security tab -> Code scanning
 
 on:
@@ -19,11 +17,34 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  codeql:
-    uses: jebel-quant/rhiza/.github/workflows/rhiza_codeql.yml@v1.17.0
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       security-events: write  # upload the results to code scanning
-      packages: read
-      actions: read
       contents: read
+    strategy:
+      matrix:
+        language: ['python', 'actions']
+      fail-fast: false
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          # both languages are scanned from source, nothing has to be built
+          build-mode: none
+
+      - name: Run the analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
