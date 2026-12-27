@@ -6,7 +6,7 @@
 #     "pfeed==0.0.27",
 #     "pfund-kit==0.1.27",
 #     "pfund-blocks==0.0.8",
-#     "jquantstats==0.13.2",
+#     "jquantstats==0.14.0",
 #     "polars==2.2.0",
 #     "duckdb==2.0.1",
 # ]
