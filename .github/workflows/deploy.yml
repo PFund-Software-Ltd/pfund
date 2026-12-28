@@ -42,6 +42,8 @@ concurrency:
 
 jobs:
   build:
+    # Forks don't publish the website: skipping this job also skips deploy, which needs it
+    if: ${{ !github.event.repository.fork }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
