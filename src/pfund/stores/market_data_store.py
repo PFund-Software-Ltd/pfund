@@ -1,4 +1,3 @@
-# ty: ignore[missing-attribute,not-subscriptable]  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
@@ -6,7 +5,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 if TYPE_CHECKING:
     import polars as pl
     from pfeed.dataflow.result import RunResult
-    from pfund_blocks.datas import Bar, Quote, Tick
     from pfund_blocks.entities.products.product_base import BaseProduct
     from pfund_blocks.resolution import Resolution
     from pfund_blocks.typing import ProductName, ResolutionRepr
@@ -180,19 +178,23 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
             raise ValueError(f"Unsupported resolution: {resolution}")
 
     # FIXME
-    def update_quote(self, update: Quote):
+    def update_quote(self, update: dict[str, Any]):
         data = self.get_data(update["product"], update["resolution"])
         if data is None:
             return
-        data.on_update(update["bids"], update["asks"], update["ts"], **update["extra"])
+        # TODO: live trading, MarketData has update() instead of on_update()
+        data.on_update(  # ty: ignore[missing-attribute]
+            update["bids"], update["asks"], update["ts"], **update["extra"]
+        )
         self._databoy._deliver(data)
 
     # FIXME
-    def update_tick(self, update: Tick):
+    def update_tick(self, update: dict[str, Any]):
         data = self.get_data(update["product"], update["resolution"])
         if data is None:
             return
-        data.on_update(
+        # TODO: live trading, MarketData has update() instead of on_update()
+        data.on_update(  # ty: ignore[missing-attribute]
             price=update["price"],
             volume=update["volume"],
             ts=update["ts"],
@@ -201,7 +203,7 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
         )
         self._databoy._deliver(data)
 
-    def update_bar(self, update: Bar):
+    def update_bar(self, update: dict[str, Any]):
         """update bar data from streaming message
         if ready, deliver the bar data to databoy
         """
@@ -209,7 +211,8 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
         # i.e. remember per data whether its first closed bar has been seen, and don't _deliver() it if skip_first_bar is True
 
         def _update_data(data: MarketData):
-            data.on_update(
+            # TODO: live trading, MarketData has update() instead of on_update()
+            data.on_update(  # ty: ignore[missing-attribute]
                 o=update["open"],
                 h=update["high"],
                 l=update["low"],
@@ -232,8 +235,9 @@ class MarketDataStore(BaseDataStore[MarketData, MarketFeed]):
         else:
             # deliver the closed bar before update() clears it for the next bar.
             # NOTE: `not data.is_closed()` guard is necessary because data could be already closed after an non-incremental update
-            was_open = not data.is_closed()
-            has_now_reached_end = was_open and data.is_closed(
+            # TODO: live trading, MarketData has no is_closed(), a bar is closed by BarData.update() or close()
+            was_open = not data.is_closed()  # ty: ignore[missing-attribute]
+            has_now_reached_end = was_open and data.is_closed(  # ty: ignore[missing-attribute]
                 now=update["ts"] or update["msg_ts"] or time.time()
             )
             if was_open and has_now_reached_end:
