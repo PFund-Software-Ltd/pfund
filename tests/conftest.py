@@ -6,6 +6,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+import shutil
 from importlib.metadata import EntryPoint
 
 import pytest
@@ -18,11 +19,16 @@ from pfund.engines.trade_engine import TradeEngine
 
 @pytest.fixture(autouse=True)
 def isolated_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Points pfund's data/log/cache paths to a temp dir, so nothing real is read, written or cleared.
+    """Points pfund's data/log/cache/config paths to a temp dir, so nothing real is read, written or cleared.
 
-    Engines write logs and lakehouse files there. Not config_path: it holds logging.yaml, which every engine needs.
+    Engines write logs, lakehouse files and their settings.toml there.
+    logging.yaml is copied to the temp config_path, since every engine needs it.
     """
     config = get_config()
+    config_path = tmp_path / "config_path"
+    config_path.mkdir()
+    shutil.copy(config.logging_config_file_path, config_path)
+    monkeypatch.setattr(config, "config_path", config_path)
     for attr in ("data_path", "log_path", "cache_path"):
         path = tmp_path / attr
         path.mkdir()
