@@ -76,12 +76,10 @@ def open_settings(ctx, engine_name, default_editor, editor):
 
     file_path = config.get_settings_file_path(engine_name)
     if not file_path.exists():
-        click.echo(
+        raise click.ClickException(
             f"No settings file for engine '{engine_name}' at {file_path}; "
-            + "run the engine once to create it.",
-            err=True,
+            + "run the engine once to create it."
         )
-        return
 
     # Handle opening the file
     if default_editor:
@@ -108,7 +106,7 @@ def open_settings(ctx, engine_name, default_editor, editor):
                     f"Opened {project_name}'s {file_path.name} with {display_name}"
                 )
             except (FileNotFoundError, subprocess.CalledProcessError):
-                pass  # Error already printed by open_file_with_editor
+                ctx.exit(1)  # Error already printed by open_file_with_editor
         else:
             # No editor found, print helpful message
             click.echo("No code editor detected.", err=True)
@@ -117,3 +115,4 @@ def open_settings(ctx, engine_name, default_editor, editor):
                 err=True,
             )
             click.echo(f"\nFile location: {file_path}")
+            ctx.exit(1)
