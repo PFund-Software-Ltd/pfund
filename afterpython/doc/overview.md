@@ -1,4 +1,5 @@
-[alphafund]: https://github.com/PFund-Software-Ltd/alphafund
+<!-- TODO: add back once the alphafund repo is public -->
+<!-- [alphafund]: https://github.com/PFund-Software-Ltd/alphafund -->
 [pfeed]: https://github.com/PFund-Software-Ltd/pfeed
 [pytrade]: https://pytrade.org
 [Hyperliquid]: https://hyperliquid.xyz/
@@ -51,7 +52,7 @@
 ---
 
 ## Related Projects
-- [alphafund] - AI-Powered Personal Hedge Fund. Be Your Own Fund Manager
+- alphafund - AI-Powered Personal Hedge Fund. Be Your Own Fund Manager
 - [pfeed] — Data engine for algo-trading, helping traders in getting real-time and historical data, and storing them in a local data lake for quantitative research.
 - [pytrade] - An Educational Hub for Trading with Python. Where Python Trading Begins
 

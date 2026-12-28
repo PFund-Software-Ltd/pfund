@@ -15,7 +15,8 @@
 <!-- ![PyPI downloads](https://img.shields.io/pypi/dm/pfund?label=downloads&cacheSeconds=86400) -->
 <!-- [![marimo](https://marimo.io/shield.svg)](https://marimo.io) -->
 
-[alphafund]: https://github.com/PFund-Software-Ltd/alphafund
+<!-- TODO: add back once the alphafund repo is public -->
+<!-- [alphafund]: https://github.com/PFund-Software-Ltd/alphafund -->
 [pfeed]: https://github.com/PFund-Software-Ltd/pfeed
 [pytrade]: https://pytrade.org
 [Hyperliquid]: https://hyperliquid.xyz/
@@ -152,7 +153,7 @@ strategy.save_df()
 ```
 
 > [!TIP]
-> Coming from [vectorbt]? `pfund`'s vectorized backtesting is tested for parity against `vectorbt` (see our [parity test suite](https://github.com/PFund-Software-Ltd/pfund/blob/main/tests/parity/test_strategy_backtest_vs_vectorbt.py)) — check out the [migration guide](https://pfund.pfund.ai/doc/migrating-from-vectorbt/).
+> Coming from [vectorbt]? `pfund`'s vectorized backtesting is tested for parity against `vectorbt` (see our [parity test suite](https://github.com/PFund-Software-Ltd/pfund/blob/main/tests/parity/test_strategy_backtest_vs_vectorbt.py)).<!-- TODO: add back once the guide is written: Check out the [migration guide](https://pfund.pfund.ai/doc/migrating-from-vectorbt/). -->
 
 ### Backtest Analysis
 > **Backtest once. Analyze it with templates from other traders.** Each template can analyze your backtest in a different way, and the official one is just the default analysis.
@@ -283,7 +284,7 @@ engine.run()
 -->
 
 ## Related Projects
-- [alphafund] - AI-Powered Personal Hedge Fund. Be Your Own Fund Manager
+- alphafund - AI-Powered Personal Hedge Fund. Be Your Own Fund Manager
 - [pfeed] — Data engine for algo-trading, helping traders in getting real-time and historical data, and storing them in a local data lake for quantitative research.
 - [pytrade] - An Educational Hub for Trading with Python. Where Python Trading Begins
 
