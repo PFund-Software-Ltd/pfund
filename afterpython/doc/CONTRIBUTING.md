@@ -67,6 +67,53 @@ pf.analyze(pf.Template("your-github-username/my_template", params))
 
 ---
 
+## Work on the Code
+
+### 1. Set up the environment
+
+Install [pixi](https://pixi.sh) and [uv](https://docs.astral.sh/uv/), then [fork `pfund`](https://github.com/PFund-Software-Ltd/pfund/fork), clone your fork, and run in its folder:
+
+```bash
+pixi install --locked
+pixi run ap prek install
+```
+
+The first command creates the default environment (Python 3.13) with `pfund` in editable mode, its optional dependencies, and the test and development tools. The second one installs the git hooks. Their config is in `afterpython/`, not in the repository root, so use `ap prek` rather than `prek` or `pre-commit`.
+
+### 2. Run the checks
+
+CI runs these on every pull request:
+
+| Check | Command |
+| --- | --- |
+| Lint and format | `pixi run ap prek run --all-files ruff-check ruff-format` |
+| Types | `pixi run ap check` |
+| Tests | `pixi run test` |
+| Dependencies | `uv run --isolated --locked --all-extras --python 3.13 --with deptry==0.25.1 deptry src` |
+| Build | `uv build --no-sources` |
+
+Arguments after `pixi run test` go to pytest, e.g. `pixi run test tests/unit -n 4` runs the unit tests in 4 processes. CI runs the tests on Linux and Windows with Python 3.13, 3.14 and 3.15. To use another version locally, name its environment:
+
+```bash
+pixi run -e py314 test
+```
+
+```{note}
+Keep `--isolated` in the dependency check. pixi links `.venv` to its default environment, and without `--isolated`, uv would change that environment.
+```
+
+### 3. Commit
+
+The hooks lint, format and type check your code on every commit. They also check that the commit message looks like `<type>(<scope>): <description>`, where the scope is optional:
+
+```text
+fix(cli): exit with an error when settings open fails
+```
+
+The types, such as `feat`, `fix`, `docs` and `test`, are listed under `[commit.types]` in `afterpython/afterpython.toml`.
+
+---
+
 ## Other Ways to Contribute
 
 Not building a plugin? You can still help by:
