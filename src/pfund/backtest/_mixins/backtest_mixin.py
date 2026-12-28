@@ -1,4 +1,3 @@
-# ty: ignore  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed (then restore the incompatible-property-override ignore)
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, Self, cast, override
@@ -155,12 +154,12 @@ class BacktestMixin(ComponentMixin):
         self._is_backtestee = True
 
     @property
-    def context(self) -> BacktestEngineContext:
+    def context(self) -> BacktestEngineContext:  # ty: ignore[incompatible-property-override]
         assert self._context is not None, "context is not set"
         return cast("BacktestEngineContext", self._context)
 
     @property
-    def settings(self) -> BacktestEngineSettings:
+    def settings(self) -> BacktestEngineSettings:  # ty: ignore[incompatible-property-override]
         return self.context.settings
 
     @property
@@ -482,7 +481,7 @@ class BacktestMixin(ComponentMixin):
 
     @override
     def _get_components_signals(self, data: BarData) -> dict[ComponentName, Signals]:
-        return {
+        return {  # ty: ignore[invalid-explicit-return]
             component.name: component.store.get_signals(data)
             for component in self.components
         }
@@ -497,7 +496,7 @@ class BacktestMixin(ComponentMixin):
         try:
             if self._reuse_child_component_signals:
                 # NOTE: child component's signals are already available (loaded during materialization), reuse them
-                self._latest_signals = self.store.get_signals(data)
+                self._latest_signals = self.store.get_signals(data)  # ty: ignore[invalid-assignment]
                 return
             return super().step(data)
         except Exception:
@@ -542,7 +541,7 @@ class BacktestMixin(ComponentMixin):
         features_df = self.X
         try:
             if not isinstance(data, Signals):
-                data = cast("Component", self).to_signals(data)
+                data = cast("Component", self).to_signals(data)  # ty: ignore[invalid-argument-type]
             self._assert_no_signal_col_clashes(list(data), list(features_df.columns))
             signals_df = pl.DataFrame(data)
             trading_df = pl.concat([features_df, signals_df], how="horizontal")

@@ -1,4 +1,3 @@
-# ty: ignore  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
@@ -577,13 +576,13 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                 return False
             if self.df_form == "long":
                 # long form: ready when this product's bar is closed
-                return data.is_closed()
+                return data.is_closed()  # ty: ignore[missing-attribute]
             elif self.df_form == "wide":
                 # wide form: ready when all products' bars are closed
                 return all(
                     cast(
                         "BarData", self.get_data(product.name, self.resolution)
-                    ).is_closed()
+                    ).is_closed()  # ty: ignore[missing-attribute]
                     for product in self.products.values()
                 )
         # EXTEND:
@@ -684,7 +683,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         if not self.is_running():
             # set the ZMQPubHandler's receiver ready to flush the buffered log messages
             if self.is_remote(direct_only=False):
-                self.logger.handlers[0].set_receiver_ready()
+                self.logger.handlers[0].set_receiver_ready()  # ty: ignore[missing-attribute]
             for component in self.components:
                 component.start()
             self._is_running = True
