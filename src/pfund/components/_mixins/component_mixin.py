@@ -488,7 +488,8 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                 DEFAULT_DF_FORM ("wide" unless the model declares otherwise) for
                 a new model, or inherits the existing value when re-adding a shared model.
             load: Whether to auto-load saved weights during build (True), skip
-                auto-loading (False), or load from an explicit artifact_path.
+                auto-loading (False), or load from an explicit artifact_path
+                (for an sklearn model, only a file you trust, see BaseModel.load()).
                 Defaults to True for a new model, or inherits the existing value
                 when re-adding a shared model. False is backtesting-only.
                 Ignored if ``model`` is already an ActorProxy.

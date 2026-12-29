@@ -143,6 +143,10 @@ model_feature.add_data("BYBIT", "BTC_USDT_PERP")
 - **Resolution**: a child uses its parent's resolution by default. It can be coarser (e.g. a `5m` model in a `1m` strategy), but never finer.
 - **Name**: a component is named after its class by default. Pass `name=` to use the same class more than once.
 
+```{warning}
+Only load a scikit-learn model (`.joblib`) from a source you trust. The file is a pickle, which can run any code on your computer when it's loaded. This applies to both `model.load(artifact_path=...)` and `add_model(..., load=...)`.
+```
+
 ---
 
 ## `params` and `config`

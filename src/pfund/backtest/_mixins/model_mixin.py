@@ -130,7 +130,7 @@ class BacktestModelMixin(BacktestMixin):
         of the current data setup, see _load_from_slot().
 
         Args:
-            artifact_path: the model file to load, see BaseModel.load().
+            artifact_path: the model file to load, see BaseModel.load(), also for its warning about sklearn models.
             split: the split the model was saved under, of the current data setup, instead of its artifact_path,
                 e.g. "trainval", ("train", 2), or "train" under holdout (fold 0).
         """
