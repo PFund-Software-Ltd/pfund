@@ -1,4 +1,3 @@
-# ty: ignore[missing-argument,missing-attribute]  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -29,16 +28,18 @@ class PortfolioManager:
         return self._positions
 
     def on_balance_update(self, update: BalanceUpdate[Any]):
-        if update.source == "get_balances":
+        # TODO: live trading, a BalanceUpdate has one currency and its balance, no source and snapshots
+        if update.source == "get_balances":  # ty: ignore[missing-attribute]
             self.reconcile_balances()
         else:
-            self.update_balances(update.account, update.snapshots)
+            self.update_balances(update.account, update.snapshots)  # ty: ignore[missing-attribute]
 
     def on_position_update(self, update: PositionUpdate[Any]):
-        if update.source == "get_positions":
+        # TODO: live trading, a PositionUpdate has one product and its position, no source and snapshots
+        if update.source == "get_positions":  # ty: ignore[missing-attribute]
             self.reconcile_positions()
         else:
-            self.update_positions(update.account, update.snapshots)
+            self.update_positions(update.account, update.snapshots)  # ty: ignore[missing-attribute]
 
     # TODO: check if the update ts is newer than the existing snapshot
     def update_balances(
@@ -56,7 +57,8 @@ class PortfolioManager:
         positions = self._positions[account]
         for product, snapshot in snapshots.items():
             if product not in positions:
-                positions[product] = BasePosition()
+                # TODO: live trading, needs the product itself, only its name is known here
+                positions[product] = BasePosition()  # ty: ignore[missing-argument]
             positions[product].on_update(snapshot)
 
     # TODO

@@ -1,4 +1,3 @@
-# ty: ignore[missing-attribute]  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
@@ -16,7 +15,7 @@ import datetime
 
 import polars as pl
 
-from pfund.components.bar_dataframe import KEY_COLS
+from pfund.components.bar_dataframe import INDEX_COL, KEY_COLS
 from pfund.enums import ArtifactType
 from pfund.signals import Signals
 
@@ -101,6 +100,13 @@ Vectorized backtesting: the backtest df is always the expanded form already
     in vectorized backtesting, so it not being the unexpanded shape is fine:
     both modes write the same expanded shape to DuckLake.
 """
+
+
+def _get_bar_date(data: BarData) -> datetime.datetime:
+    """The bar's value in the date column: its open time, in UTC without a time zone, like the stored market data."""
+    if data.bar is None:
+        raise ValueError(f"{data} has no bar yet")
+    return data.bar.start_dt.replace(tzinfo=None)
 
 
 class TradingStore:
@@ -198,12 +204,12 @@ class TradingStore:
         component = self._component
         if component.df_form == "long":
             predicate = (
-                (pl.col(self.INDEX_COL) == data.start_dt)
+                (pl.col(INDEX_COL) == _get_bar_date(data))
                 & (pl.col("product") == data.product.name)
                 & (pl.col("resolution") == str(data.resolution))
             )
         elif component.df_form == "wide":
-            predicate = pl.col(self.INDEX_COL) == data.start_dt
+            predicate = pl.col(INDEX_COL) == _get_bar_date(data)
         else:
             raise ValueError(f"unsupported dataframe form {component.df_form!r}")
 
@@ -258,12 +264,12 @@ class TradingStore:
 
         if self._component.df_form == "long":
             predicate = (
-                (pl.col("date") == data.start_dt)
+                (pl.col("date") == _get_bar_date(data))
                 & (pl.col("product") == data.product.name)
                 & (pl.col("resolution") == str(data.resolution))
             )
         else:
-            predicate = pl.col("date") == data.start_dt
+            predicate = pl.col("date") == _get_bar_date(data)
 
         row = df.filter(predicate).head(1)
         if row.is_empty():
@@ -312,7 +318,7 @@ class TradingStore:
             raise NotImplementedError(
                 f"update_df() does not support df_form='{component.df_form}' yet"
             )
-        date = data.start_dt
+        date = _get_bar_date(data)
 
         # live trading contract: step() outputs the LATEST signals — one value
         # per signal column for the current bar (a lookback window is input context,
@@ -333,14 +339,13 @@ class TradingStore:
             # no seeded features (component without data-as-features): the first
             # contributor's signals create the trading df
             df = pl.DataFrame(
-                {self.INDEX_COL: [date], **{col: [v] for col, v in row_values.items()}}
+                {INDEX_COL: [date], **{col: [v] for col, v in row_values.items()}}
             )
         else:
-            index_col = self.INDEX_COL
-            row_exists = not df.filter(pl.col(index_col) == date).is_empty()
+            row_exists = not df.filter(pl.col(INDEX_COL) == date).is_empty()
             if row_exists:
                 df = df.with_columns(
-                    pl.when(pl.col(index_col) == date)
+                    pl.when(pl.col(INDEX_COL) == date)
                     .then(pl.lit(v))
                     .otherwise(pl.col(col) if col in df.columns else pl.lit(None))
                     .alias(col)
@@ -348,8 +353,9 @@ class TradingStore:
                 )
             else:
                 new_row = pl.DataFrame(
-                    {index_col: [date], **{col: [v] for col, v in row_values.items()}}
-                )
+                    {INDEX_COL: [date], **{col: [v] for col, v in row_values.items()}}
+                    # the time unit of the stored dates can differ, e.g. ns
+                ).cast({INDEX_COL: df.schema[INDEX_COL]})
                 # diagonal: the new row only has [date] + this contributor's columns;
                 # every other column is filled with null
                 df = pl.concat([df, new_row], how="diagonal")
