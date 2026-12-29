@@ -451,6 +451,7 @@ class TradeEngine(
     def run(self, *, run: MTFlowRun | None = None):
         if self.is_running():
             raise RuntimeError("Engine is already running")
+        error: Exception | None = None
         try:
             # NOTE: before _build(), which stores the artifacts under the mtflow run
             self._set_mtflow_run(run)
@@ -465,10 +466,18 @@ class TradeEngine(
                     time.sleep(0.1)
         except KeyboardInterrupt:
             self._logger.warning(f"KeyboardInterrupt received, ending {self.name}")
-        except Exception:
+        except Exception as exc:
             self._logger.exception(f"Exception in {self.name} run():")
+            error = exc
+            raise
         finally:
-            self.end()
+            try:
+                self.end()
+            except Exception:
+                if error is None:
+                    raise
+                # e.g. run() failed halfway through the setup, the caller needs that error, not this one
+                self._logger.exception(f"Exception in {self.name} end():")
 
     def _get_all_datas(self) -> set[BaseData]:
         return set(self._get_all_data_configs())
