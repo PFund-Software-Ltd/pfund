@@ -1,0 +1,48 @@
+name: CodeQL
+
+# Scans your own code (not your dependencies) for security problems
+# Results: Security tab -> Code scanning
+# NOTE: CodeQL's "default setup" in the repo settings must be off, GitHub rejects results from both
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    # Mondays, new CodeQL queries can find problems in unchanged code
+    - cron: '23 3 * * 1'
+  # Allow manual runs from the Actions tab
+  workflow_dispatch:
+
+jobs:
+  codeql:
+    # Code scanning is free for public repos only, so private repos are skipped.
+    # If yours has GitHub Code Security: remove this line and add `actions: read` to the permissions
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # upload the results
+      security-events: write
+    strategy:
+      matrix:
+        # "actions" = the workflow files in .github/workflows/
+        # Add other languages in your repo here, e.g. 'javascript-typescript'
+        language: ['python', 'actions']
+      fail-fast: false
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

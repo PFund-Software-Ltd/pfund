@@ -1,0 +1,48 @@
+name: Audit
+
+# Checks the versions in uv.lock (incl. all extras and dependency groups) for known vulnerabilities.
+# A failure is a warning, it doesn't block PRs or releases.
+#
+# To fix one: uv lock --upgrade-package <package>
+# No fixed version yet? Add `--ignore-until-fixed <ID>` to the `uv audit` command below
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'uv.lock'
+      - '.github/workflows/audit.yml'
+  pull_request:
+    paths:
+      - 'uv.lock'
+      - '.github/workflows/audit.yml'
+  schedule:
+    # Mondays, new vulnerabilities are found in versions that are already locked
+    - cron: '13 3 * * 1'
+  # Allow manual runs from the Actions tab
+  workflow_dispatch:
+
+# The audit only reads uv.lock
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Check for uv.lock
+        if: hashFiles('uv.lock') == ''
+        run: echo "uv.lock not found; skipping."
+
+      - name: Install uv
+        if: hashFiles('uv.lock') != ''
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Audit uv.lock
+        # --frozen: audit uv.lock as it is, don't update it first
+        # --preview-features: `uv audit` is still experimental, this only silences the warning about it
+        if: hashFiles('uv.lock') != ''
+        run: uv audit --frozen --preview-features audit-command

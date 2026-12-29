@@ -1,0 +1,74 @@
+name: Test Latest Dependencies
+
+# ci.yml tests the versions in your lock file, but new users get the latest versions
+# your project allows. This runs the tests with those, to notice when a new release breaks something.
+# Nothing is committed, and a failure doesn't block PRs or releases.
+on:
+  schedule:
+    # Mondays
+    - cron: '43 3 * * 1'
+  # Allow manual runs from the Actions tab
+  workflow_dispatch:
+
+# The tests only read the code
+permissions:
+  contents: read
+
+jobs:
+  test-latest-deps:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.13', '3.14', '3.15']
+      fail-fast: false
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # Projects without pixi
+      - name: Install uv
+        if: hashFiles('pixi.toml') == ''
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Run tests with uv
+        # --upgrade ignores the versions in uv.lock (works without a uv.lock too)
+        # No pytest in any dependency group means "no tests yet", pass green.
+        # Exit code 5 (no tests collected) is success too.
+        if: hashFiles('pixi.toml') == ''
+        shell: bash
+        env:
+          # every uv command in this step uses this Python (uv downloads it if needed)
+          UV_PYTHON: ${{ matrix.python-version }}
+        run: |
+          uv sync --upgrade --all-groups
+          if ! uv run --no-sync python -c "import pytest" 2>/dev/null; then
+            echo "pytest not installed (not in any [dependency-groups]); skipping."
+            exit 0
+          fi
+          code=0
+          uv run --no-sync pytest -v || code=$?
+          if [ $code -eq 5 ]; then exit 0; else exit $code; fi
+
+      # Projects with pixi
+      - name: Set up pixi
+        if: hashFiles('pixi.toml') != ''
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.86.0
+          # only install pixi itself, not the locked environments
+          run-install: false
+
+      - name: Run tests with pixi
+        # `pixi update` ignores the versions in pixi.lock and prints what changed
+        # Runs the "test" task of pixi.toml in this Python version's environment (e.g. 3.13 -> py313)
+        # Exit code 5 (no tests collected) is success.
+        if: hashFiles('pixi.toml') != ''
+        shell: bash
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: |
+          pixi update --no-install
+          code=0
+          pixi run -e "py${PYTHON_VERSION/./}" test || code=$?
+          if [ $code -eq 5 ]; then exit 0; else exit $code; fi
