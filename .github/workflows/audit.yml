@@ -29,6 +29,8 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-latest
+    # stops a stuck run, GitHub's default is 360
+    timeout-minutes: 10
     steps:
       - name: Checkout code
         uses: actions/checkout@v7

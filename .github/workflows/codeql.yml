@@ -22,6 +22,8 @@ jobs:
     # If yours has GitHub Code Security: remove this line and add `actions: read` to the permissions
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
+    # stops a stuck run, GitHub's default is 360
+    timeout-minutes: 30
     permissions:
       contents: read
       # upload the results
