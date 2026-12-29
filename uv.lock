@@ -20,7 +20,7 @@ pfund-kit = false
 
 [[package]]
 name = "afterpython"
-version = "0.5.6"
+version = "0.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -40,9 +40,9 @@ dependencies = [
     { name = "trogon" },
     { name = "ty" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d6/c6/0186c957782011cddceabd44580ea169e065dc259c546a4eac8a1cdfacc9/afterpython-0.5.6.tar.gz", hash = "sha256:db900eb42c85e5c2158c97a9e0168470fec37245c61880a834cd47ae6dab5c54", size = 95315, upload-time = "2026-12-12T02:20:02.926Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/83/59a7cf272fa223fc3ade95ae864cbcf077d2ac29ab725633fe3dd7ddeddf/afterpython-0.6.0.tar.gz", hash = "sha256:e8f2dcbbafa88d26604757de6667fa40de9abe72299cdff3ca79dcdf44750224", size = 97534, upload-time = "2026-12-29T01:22:03.44Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/33/16/78a3153eb54a8ace927f9d0a00a40a7b27232f81f6c13d0b9b8947680387/afterpython-0.5.6-py3-none-any.whl", hash = "sha256:8c8c3b35c71ef35d57ee62ca76c62bf68be35ecadabaf1a6ff08bcd50d776ef3", size = 122744, upload-time = "2026-12-12T02:20:01.814Z" },
+    { url = "https://files.pythonhosted.org/packages/13/d9/89d1c378569151b70b8c2ec2084cf1d751c118173b5a09797b6a40002d74/afterpython-0.6.0-py3-none-any.whl", hash = "sha256:551c5192f57d4eec54619f7dc1550349da03fdf0e4b5a8155682f4e8d98ea082", size = 126268, upload-time = "2026-12-29T01:22:02.418Z" },
 ]
 
 [package.optional-dependencies]
@@ -2499,7 +2499,7 @@ requires-dist = [
     { name = "pfeed", extras = ["ray"], marker = "python_full_version < '3.15' and extra == 'ray'", specifier = ">=0.0.27" },
     { name = "pfund-blocks", specifier = ">=0.0.8" },
     { name = "pfund-bybit", extras = ["data"], marker = "extra == 'bybit'", specifier = ">=0.0.5" },
-    { name = "pfund-kit", specifier = ">=0.1.27" },
+    { name = "pfund-kit", specifier = ">=0.1.28" },
     { name = "polars", marker = "sys_platform != 'emscripten'", specifier = ">=2.2.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pyzmq", marker = "sys_platform != 'emscripten'", specifier = ">=27.3.0" },
@@ -2512,7 +2512,7 @@ requires-dist = [
 provides-extras = ["ray", "ta-lib", "sklearn", "torch", "bybit"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "afterpython", extras = ["marimo"], specifier = ">=0.5.6" }]
+dev = [{ name = "afterpython", extras = ["marimo"], specifier = ">=0.6.0" }]
 
 [[package]]
 name = "pfund-blocks"
@@ -2549,7 +2549,7 @@ data = [
 
 [[package]]
 name = "pfund-kit"
-version = "0.1.27"
+version = "0.1.28"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -2564,9 +2564,9 @@ dependencies = [
     { name = "tqdm" },
     { name = "trogon", marker = "sys_platform != 'emscripten'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e7/3f/9943e3130796610b96b07d29de97fee48ff14713fb703eba3d8139eef735/pfund_kit-0.1.27.tar.gz", hash = "sha256:04b64b17e1f96aad1588564c60b4e0678b8e942f972e6371d13ff7a284a33cd6", size = 57464, upload-time = "2026-12-17T18:49:48.691Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c4/0d/5021eaa356b1ca7a6f08960308a2359d165217839f397f50a6b1b6b1a41e/pfund_kit-0.1.28.tar.gz", hash = "sha256:877aea839a582a8e1ec2d50f38274982fb0db1f0022aa34f64af3287f3605bd0", size = 57579, upload-time = "2026-12-28T10:44:55.629Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/75/12/1286b24205db88202e663e81443993284f835fd604109afb8ea5c37cc223/pfund_kit-0.1.27-py3-none-any.whl", hash = "sha256:4dd61b6fece631ea86ee0add1d4bf500bfef7a6f7618c5c593293da18b85083a", size = 72600, upload-time = "2026-12-17T18:49:47.738Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/fa/e6ed8027976c312bff75d4f7ed5cd880b21188ab9cdac936dd658d349f68/pfund_kit-0.1.28-py3-none-any.whl", hash = "sha256:9ffc92c0009038d4ee3dfaf1b2a0b058089acd403b057cde2ff382dff8ee55b3", size = 72735, upload-time = "2026-12-28T10:44:54.668Z" },
 ]
 
 [[package]]
