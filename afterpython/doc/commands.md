@@ -48,6 +48,10 @@ pfund model list [OPTIONS]
 
 Prints stored models and checkpoints as a tree, along with what each was trained on and the full artifact path (ready to pass to `model.load(artifact_path=...)` or `pfund model show`).
 
+```{warning}
+Only load a scikit-learn model (`.joblib`) from a source you trust. The file is a pickle, which can run any code on your computer when it's loaded. This applies to both `model.load(artifact_path=...)` and `add_model(..., load=...)`.
+```
+
 | Option | Description | Default |
 | --- | --- | --- |
 | `--engine`, `-e` | Filter by engine name | all |

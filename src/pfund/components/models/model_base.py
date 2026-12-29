@@ -410,6 +410,9 @@ class BaseModel[UnderlyingModelT: UnderlyingModel = Any](
     ) -> None:
         """Loads the saved model's weights and what it was trained on, the loaded file is logged by load_artifact().
 
+        WARNING: only load an sklearn model (.joblib) from a source you trust. The file is a pickle,
+        which can run any code when it's loaded, see SKLearnModel._decode().
+
         Args:
             artifact_path: the model file to load, e.g. one trained on another data selection.
                 An absolute path, or one relative to the component's dir (<...>/runs/<env>/<project>/<run>/models/<name>),

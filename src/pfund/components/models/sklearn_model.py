@@ -40,6 +40,8 @@ class SKLearnModel[UnderlyingModelT: BaseEstimator = BaseEstimator](
         return buffer.getvalue()
 
     def _decode(self, data: bytes) -> UnderlyingModelT:
+        # joblib files are pickles: loading one can run any code in it, and joblib has no restricted mode
+        # like torch's weights_only=True, so the file must come from a trusted source, see BaseModel.load()
         return joblib.load(io.BytesIO(data))
 
     def _restore_state(self, state: UnderlyingModelT) -> None:

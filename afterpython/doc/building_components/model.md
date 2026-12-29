@@ -45,5 +45,9 @@ model = strategy.add_model(YourModel(LinearRegression(), threshold=0.2), resolut
 
 `pfund` doesn't train your model. It prepares the data as `model.X`, then you train the model with your own code and call `model.save()`. See "Model Backtesting" in the [Quickstart](../quickstart.md) for an example, and [Dataset Splits](../concepts/dataset.md) for training and testing on different parts of the data.
 
+```{warning}
+Only load a scikit-learn model (`.joblib`) from a source you trust. The file is a pickle, which can run any code on your computer when it's loaded. This applies to both `model.load(artifact_path=...)` and `add_model(..., load=...)`.
+```
+
 ## Research
 can just use pfund for the data `X`
