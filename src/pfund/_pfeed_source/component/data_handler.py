@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, assert_never, cast
 if TYPE_CHECKING:
     from pfeed.io.base_io import Metadata as IOMetadata, Partition
 
+    from pfund._pfeed_source.component.artifact_component import ArtifactComponent
     from pfund._pfeed_source.component.data_model import (
         CheckpointArtifact,
         ModelArtifact,
@@ -13,7 +14,6 @@ if TYPE_CHECKING:
     )
     from pfund.backtest._mixins.backtest_mixin import BacktestMixin
     from pfund.components.models.model_base import BaseModel
-    from pfund.typing import Component
 
     type FileName = str  # an artifact's file name as stored, e.g. "model.safetensors"
 
@@ -36,6 +36,7 @@ from pydantic import Field
 from pfund._pfeed_source.base.data_handler import PFundBaseDataHandler
 from pfund._pfeed_source.data_category import PFundDataCategory
 from pfund.backtest.cv.dataset_splits import DataSelection, TrainedOn
+from pfund.columns import CHUNK_COL, INDEX_COL, PIVOT_COLS
 from pfund.enums import ArtifactType
 
 
@@ -75,7 +76,7 @@ class ArtifactMetadata(BaseDataMetadata):
     pfund_version: str = Field(default_factory=_get_pfund_version, frozen=True)
 
     @classmethod
-    def from_component(cls, component: Component) -> Self:
+    def from_component(cls, component: ArtifactComponent) -> Self:
         """The stamp of the component's artifact when it is written, overridden by each subclass with its own fields."""
         return cls()
 
@@ -88,7 +89,7 @@ class SourceArtifactMetadata(ArtifactMetadata):
     source_sha256: str
 
     @classmethod
-    def from_component(cls, component: Component) -> Self:
+    def from_component(cls, component: ArtifactComponent) -> Self:
         return cls(source_sha256=component._source_sha256)
 
 
@@ -114,7 +115,7 @@ class DatasetArtifactMetadata(ArtifactMetadata):
     child_signal_digests: dict[str, str] = Field(default_factory=dict)
 
     @classmethod
-    def from_component(cls, component: Component) -> Self:
+    def from_component(cls, component: ArtifactComponent) -> Self:
         return cls(
             source_sha256=component._source_sha256,
             component_sha256=component._component_sha256,
@@ -141,7 +142,7 @@ class DataArtifactMetadata(DatasetArtifactMetadata):
     model_sha256: str | None = None
 
     @classmethod
-    def from_component(cls, component: Component) -> Self:
+    def from_component(cls, component: ArtifactComponent) -> Self:
         return cls(
             **component._get_trading_df_stamp(),
             signal_cols=list(component._signal_cols),
@@ -155,7 +156,7 @@ class ModelArtifactMetadata(DatasetArtifactMetadata):
     trained_on: list[TrainedOn] = Field(default_factory=list)
 
     @classmethod
-    def from_component(cls, component: Component) -> Self:
+    def from_component(cls, component: ArtifactComponent) -> Self:
         return cls(
             source_sha256=component._source_sha256,
             component_sha256=component._component_sha256,
@@ -369,8 +370,6 @@ class PFundComponentDataHandler(
         chunk_num and product are sort keys too, but optional: chunk_num only exists in a strategy's BACKTEST data,
         product only in long form, see _sort().
         """
-        from pfund.components.bar_dataframe import INDEX_COL
-
         if INDEX_COL not in df.columns:
             raise ValueError(
                 f"{self._data_model.artifact_type} artifact is missing the required column '{INDEX_COL}'"
@@ -386,14 +385,9 @@ class PFundComponentDataHandler(
         product last, so the rows of a date in long form come in a deterministic order.
         Only the schema is read, so lf stays lazy.
         """
-        from pfund.backtest._mixins.strategy_mixin import BacktestStrategyMixin
-        from pfund.components.bar_dataframe import INDEX_COL, PIVOT_COLS
-
         schema = lf.collect_schema()
         sort_cols = [
-            col
-            for col in (BacktestStrategyMixin.CHUNK_COL, INDEX_COL, PIVOT_COLS[0])
-            if col in schema
+            col for col in (CHUNK_COL, INDEX_COL, PIVOT_COLS[0]) if col in schema
         ]
         return lf.sort(sort_cols, maintain_order=True) if sort_cols else lf
 

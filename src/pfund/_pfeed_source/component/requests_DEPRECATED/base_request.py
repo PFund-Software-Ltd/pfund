@@ -8,13 +8,13 @@ if TYPE_CHECKING:
 from pydantic import Field
 
 from pfund._pfeed_source.base.requests_DEPRECATED.base_request import PFundFeedBaseRequest
+from pfund._pfeed_source.component.artifact_component import ArtifactComponent
 from pfund.enums import ArtifactType
-from pfund.typing import Component
 
 
 class PFundComponentFeedBaseRequest(PFundFeedBaseRequest):
     # name of the component the artifact belongs to, the stored artifact is identified by its component_id
-    component: Component
+    component: ArtifactComponent
     artifact_type: ArtifactType
     checkpoint_step: int | None = Field(
         default=None, description="model checkpoint step", ge=0

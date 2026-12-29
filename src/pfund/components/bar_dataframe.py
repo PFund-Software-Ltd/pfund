@@ -26,12 +26,9 @@ from datetime import timedelta
 import narwhals as nw
 from pfund_blocks.resolution import Resolution
 
+from pfund.columns import INDEX_COL, KEY_COLS, PIVOT_COLS
+
 BarAlignmentMode = Literal["exact", "event", "asof"]
-
-
-INDEX_COL = "date"
-PIVOT_COLS = ["product", "resolution"]
-KEY_COLS = [INDEX_COL, *PIVOT_COLS]
 
 
 def reorder_key_cols(

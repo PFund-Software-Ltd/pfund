@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import Field, PrivateAttr
 
 from pfund._pfeed_source.base.data_model import PFundBaseDataModel
+from pfund._pfeed_source.component.artifact_component import ArtifactComponent
 from pfund._pfeed_source.component.data_handler import (
     ArtifactMetadata,
     DataArtifactMetadata,
@@ -19,7 +20,6 @@ from pfund._pfeed_source.component.data_handler import (
     SourceArtifactMetadata,
 )
 from pfund.enums import ArtifactType
-from pfund.typing import Component
 
 
 class PFundComponentDataModel(PFundBaseDataModel):
@@ -27,7 +27,7 @@ class PFundComponentDataModel(PFundBaseDataModel):
     # the artifact's own metadata (pfeed's per-partition stamp), set by each artifact class
     Metadata: ClassVar[type[ArtifactMetadata]]
 
-    component: Component
+    component: ArtifactComponent
     # set from the instance's type in model_post_init(), subclasses don't set it themselves
     _artifact_type: ArtifactType = PrivateAttr()
 
@@ -60,7 +60,7 @@ class PFundComponentDataModel(PFundBaseDataModel):
     def from_component(
         cls,
         *,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType,
         data_source: str,
         project: str | None = None,
