@@ -139,6 +139,7 @@ DEP001 = [
     "pandas",  # only imported for a pandas dataframe, i.e. the user has it
     "ray",  # the "ray" extra installs it through pfeed[ray]
     "marimo",  # only needed by pf.analyze() and pf.hub, which say how to install it
+    "pfund_plot",  # only needed by pf.plt, which says how to install it
     "graphviz",  # only needed by the debugging helper show_zmq_graph()
     "mtflow",  # not released yet, see the commented out dependency above
     "jax",  # only imported by _jax_model.py, which pfund does not export yet
