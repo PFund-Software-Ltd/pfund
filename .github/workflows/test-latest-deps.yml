@@ -78,7 +78,7 @@ jobs:
         env:
           PYTHON_VERSION: ${{ matrix.python-version }}
         run: |
-          pixi update --no-install
+          pixi update
           code=0
           pixi run -e "py${PYTHON_VERSION/./}" test || code=$?
           if [ $code -eq 5 ]; then exit 0; else exit $code; fi
