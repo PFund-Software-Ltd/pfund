@@ -35,6 +35,22 @@ class WalkForward(CrossValidator):
     tail comes from ``{"test": ..., "folds": WalkForward()}``, not from the folds.
     ``DatasetSplits`` runs it on the split grid of everything before the test tail,
     so every component shares the same fold boundaries.
+
+    Examples:
+        >>> for train, val in WalkForward(n_splits=3).split(range(8)):
+        ...     print(train.tolist(), val.tolist())
+        [0, 1] [2, 3]
+        [0, 1, 2, 3] [4, 5]
+        [0, 1, 2, 3, 4, 5] [6, 7]
+
+        A rolling train window, with a bar left out before each val set:
+
+        >>> walk_forward = WalkForward(n_splits=3, max_train_size=2, val_size=1, gap=1)
+        >>> for train, val in walk_forward.split(range(8)):
+        ...     print(train.tolist(), val.tolist())
+        [2, 3] [5]
+        [3, 4] [6]
+        [4, 5] [7]
     """
 
     n_splits: int = 5

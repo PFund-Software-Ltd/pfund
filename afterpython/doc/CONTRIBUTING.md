@@ -92,7 +92,7 @@ CI runs these on every pull request:
 | Dependencies | `uv run --isolated --locked --all-extras --python 3.13 --with deptry==0.25.1 deptry src` |
 | Build | `uv build --no-sources` |
 
-Arguments after `pixi run test` go to pytest, e.g. `pixi run test tests/unit -n 4` runs the unit tests in 4 processes. CI runs the tests on Linux and Windows with Python 3.13, 3.14 and 3.15. To use another version locally, name its environment:
+Arguments after `pixi run test` go to pytest, e.g. `pixi run test tests/unit -n 4` runs the unit tests in 4 processes. The tests include the docstring examples (`>>>`) in `src/pfund/backtest/cv`; to add examples elsewhere, add the folder to `testpaths` in `pyproject.toml`. CI runs the tests on Linux and Windows with Python 3.13, 3.14 and 3.15. To use another version locally, name its environment:
 
 ```bash
 pixi run -e py314 test

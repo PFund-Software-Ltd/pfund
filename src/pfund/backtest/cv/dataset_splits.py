@@ -44,6 +44,20 @@ class DatasetSplits:
     Components never split themselves; each one maps its own rows onto the grid
     with ``row_indices``. All components share the same boundaries, so a bar
     never lands on different sides of a cut in different components.
+
+    Examples:
+        >>> import datetime
+        >>> dataset_splits = DatasetSplits(
+        ...     SplitRecipe.from_input(721, split_resolution="1d"),
+        ...     data_start=datetime.date(2025, 1, 1),
+        ...     data_end=datetime.date(2025, 1, 10),
+        ... )
+        >>> for part in ("train", "val", "test"):
+        ...     for start, end in dataset_splits.intervals(part):
+        ...         print(part, start.date(), "to", end.date())  # end is exclusive
+        train 2025-01-01 to 2025-01-08
+        val 2025-01-08 to 2025-01-10
+        test 2025-01-10 to 2025-01-11
     """
 
     def __init__(

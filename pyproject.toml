@@ -119,8 +119,13 @@ markers = [
     "smoke: Run the most important tests",
 ]
 strict_markers = true
-addopts = ["--no-header", "--import-mode=importlib"]
-testpaths = ["tests"]
+# --doctest-modules: also runs the docstring examples (>>>) of the modules pytest is given
+addopts = ["--no-header", "--import-mode=importlib", "--doctest-modules"]
+# src/ is limited to the modules with docstring examples, since --doctest-modules imports every module it's given,
+# also those that need packages that aren't installed (e.g. jax)
+testpaths = ["tests", "src/pfund/backtest/cv"]
+# pfund.backtest has no __init__.py, without this its modules are imported again as "cv.*" for their examples
+consider_namespace_packages = true
 # pytest-asyncio: set explicitly, otherwise it warns on every run; "function" is its future default
 asyncio_default_fixture_loop_scope = "function"
 # pytest-timeout: last-resort kill for hanging tests (e.g. deadlocked Ray/ZeroMQ), dumps all thread stacks;
