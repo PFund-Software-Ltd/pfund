@@ -68,6 +68,7 @@ torch = [
     "torch>=2.16.0",
     "safetensors>=0.8.0",
 ]
+plot = ["pfund-plot>=0.0.8"]
 # Trading Venues:
 # NOTE: trading venues are plugins, each one is a separate package named `pfund-xxx`.
 # An extra exists here only for an OFFICIALLY SUPPORTED trading venue, and it pins a verified version:
@@ -103,7 +104,11 @@ build-backend = "uv_build"
 [tool.uv]
 # FIXME: set it back to "14 days" when the package is stable
 exclude-newer = "0 days"
-exclude-newer-package = { pfund-blocks = false, pfund-kit = false, pfeed = false, mtflow = false }
+exclude-newer-package = { pfund-blocks = false, pfund-kit = false, pfeed = false, pfund-plot = false, mtflow = false }
+
+[tool.uv.audit]
+# pillow (from the "plot" extra): ImageMath can crash on a crafted image, pfund doesn't use it. No fixed version yet
+ignore-until-fixed = ["GHSA-rr9w-vmjp-9cg9"]
 
 [tool.uv.build-backend]
 module-name = "pfund"
@@ -139,7 +144,6 @@ DEP001 = [
     "pandas",  # only imported for a pandas dataframe, i.e. the user has it
     "ray",  # the "ray" extra installs it through pfeed[ray]
     "marimo",  # only needed by pf.analyze() and pf.hub, which say how to install it
-    "pfund_plot",  # only needed by pf.plt, which says how to install it
     "graphviz",  # only needed by the debugging helper show_zmq_graph()
     "mtflow",  # not released yet, see the commented out dependency above
     "jax",  # only imported by _jax_model.py, which pfund does not export yet

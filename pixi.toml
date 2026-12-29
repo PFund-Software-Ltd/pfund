@@ -10,7 +10,7 @@ requires-pixi = ">=0.86.0"
 exclude-newer = "0d"
 
 [workspace.pypi-exclude-newer]
-exemptions = { afterpython = "*", uv_build = "*", pfund-blocks = "*", pfund-kit = "*", pfeed = "*", mtflow = "*" }
+exemptions = { afterpython = "*", uv_build = "*", pfund-blocks = "*", pfund-kit = "*", pfeed = "*", pfund-plot = "*", mtflow = "*" }
 
 [tasks]
 rmtree = { cmd = "scripts/worktree-remove.sh {{ name }}", args = ["name"] }
@@ -69,6 +69,7 @@ joblib = ">=1.6.0"
 scikit-learn = ">=1.10.0"
 torch = ">=2.16.0"
 safetensors = ">=0.8.0"
+pfund-plot = ">=0.0.8"
 # Trading Venues:
 # NOTE: trading venues are plugins, each one is a separate package named `pfund-xxx`.
 # An extra exists here only for an OFFICIALLY SUPPORTED trading venue, and it pins a verified version:

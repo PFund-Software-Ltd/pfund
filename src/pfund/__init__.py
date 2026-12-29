@@ -140,7 +140,7 @@ def _import_pfund_plot():
         if err.name != "pfund_plot":
             raise
         raise ModuleNotFoundError(
-            "pf.plt requires 'pfund-plot', install it with: pip install pfund-plot",
+            "pf.plt requires 'pfund-plot', install it with: pip install \"pfund[plot]\"",
             name=err.name,
         ) from err
     return plt
