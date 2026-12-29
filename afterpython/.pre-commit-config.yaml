@@ -27,6 +27,14 @@ repos:
   - id: check-added-large-files
     stages:
     - pre-commit
+- repo: https://github.com/betterleaks/betterleaks
+  rev: v2.0.3
+  hooks:
+  # blocks commits that contain secrets, e.g. API keys and passwords (only checks staged changes).
+  # false alarm? add a `betterleaks:allow` comment to that line
+  - id: betterleaks
+    stages:
+    - pre-commit
 - repo: https://github.com/astral-sh/ruff-pre-commit
   rev: v0.17.8
   hooks:
