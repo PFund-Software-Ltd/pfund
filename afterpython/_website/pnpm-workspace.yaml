@@ -3,10 +3,12 @@ allowBuilds:
   '@tailwindcss/oxide': true
   '@parcel/watcher': true
 catalog:
-  vite: npm:@voidzero-dev/vite-plus-core@1.5.0
-  vite-plus: 1.5.0
+  vite: npm:@voidzero-dev/vite-plus-core@1.5.1
+  vite-plus: 1.5.1
 overrides:
   vite@*: 'catalog:'
+  # @tailwindcss/typography pins 6.0.10, which has known vulnerabilities
+  postcss-selector-parser@6: ^6.1.6
 peerDependencyRules:
   allowAny:
     - vite
