@@ -1,16 +1,17 @@
-# ty: ignore[invalid-argument-type,missing-attribute,missing-union-attribute,unresolved-reference]  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 if TYPE_CHECKING:
     from logging import Logger
 
     from apscheduler.schedulers.background import BackgroundScheduler
     from pfeed.streaming.zeromq import ZeroMQ
-    from pfund_blocks.datas import BarData, MarketData
+    from pfund_blocks.datas import MarketData
 
+    from pfund.components.strategies.strategy_base import BaseStrategy
     from pfund.stores.base_data_store import BaseDataStore
+    from pfund.stores.market_data_store import MarketDataStore
     from pfund.typing import (
         Component,
         ComponentName,
@@ -22,6 +23,7 @@ from threading import Thread
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from pfeed.streaming.zeromq import ZeroMQDataChannel
+from pfund_blocks.datas import BarData, QuoteData, TickData
 from pfund_blocks.enums import DataCategory
 from pfund_blocks.enums.channel import PrivateChannel
 
@@ -134,6 +136,9 @@ class DataBoy:
         from pfeed.streaming.zeromq import ZeroMQ
         from pfund_blocks.datas import MarketData
 
+        assert self._data_zmq is not None and self._signals_zmq is not None, (
+            "messaging is not set up, call _setup_messaging() first"
+        )
         if self._data_zmq.get_addresses_in_use(
             self._data_zmq.receiver
         ) or self._signals_zmq.get_addresses_in_use(self._signals_zmq.receiver):
@@ -161,11 +166,11 @@ class DataBoy:
 
         # subscribe to private channels: positions, balances, orders, etc.
         if self._component.is_strategy():
-            for account in self._component.accounts.values():
+            for account in cast("BaseStrategy", self._component).accounts.values():
                 for channel in PrivateChannel:
                     # FIXME: ZeroMQDataChannel.create_private_channel() no longer exists in pfeed's zeromq.py,
                     # it was f"{account.venue}.{channel}.{account.name}." (trailing "." marks the end of the account name)
-                    zmq_channel: str = ZeroMQDataChannel.create_private_channel(
+                    zmq_channel: str = ZeroMQDataChannel.create_private_channel(  # ty: ignore[missing-attribute]
                         account=account,
                         channel=channel,
                     )
@@ -262,7 +267,7 @@ class DataBoy:
             # so the trading df is final) so rows since the last tick aren't lost
             self._component.store.persist_to_datalake()
 
-    def _update_data_store(self, msg: StreamingMessage):  # noqa: F821  # TODO: live trading
+    def _update_data_store(self, msg: Any):  # TODO: live trading, type the message
         from msgspec import structs
 
         data_store = self.get_data_store(msg.data_category)
@@ -272,6 +277,7 @@ class DataBoy:
         update["msg_ts"] = update["msg_ts"] / 10**9
 
         if msg.data_category == DataCategory.MARKET_DATA:
+            data_store = cast("MarketDataStore", data_store)
             if msg.is_quote():
                 data_store.update_quote(update)
             elif msg.is_tick():
@@ -285,12 +291,12 @@ class DataBoy:
 
     def _collect(
         self,
-        msg: StreamingMessage | None = None,  # noqa: F821  # TODO: live trading
+        msg: Any = None,  # TODO: live trading, type the message
         visited: set[ComponentID] | None = None,
     ):
         """
         Args:
-            msg: StreamingMessage, only provided when data is not being sent via zeromq
+            msg: the streamed message, only provided when data is not being sent via zeromq
             visited: set of visited components to avoid duplicated data collection in local mode (not using zeromq)
         """
         # when not using zeromq (guaranteed ALL components are local components)
@@ -316,6 +322,7 @@ class DataBoy:
                 # PrivateChannel.order: OrderUpdate,
                 # PrivateChannel.trade: TradeUpdate,
             }
+            assert self._data_zmq is not None, "data zmq is not set"
             while self._component.is_running():
                 if msg_tuple := self._data_zmq.recv():
                     channel, topic, data, msg_ts = msg_tuple
@@ -328,7 +335,7 @@ class DataBoy:
                         # without skipping the _signals_zmq.recv() below.
                         if self._component.is_strategy():
                             update = UpdateType.model_validate(data)
-                            self._component._on_update(update)
+                            cast("BaseStrategy", self._component)._on_update(update)
                         else:
                             self._logger.warning(
                                 f"{self.name} received private update on '{topic}' but is not a strategy; ignoring"
@@ -361,6 +368,10 @@ class DataBoy:
                 if child._latest_signals
             }
 
+        assert self._signals_zmq is not None, "signals zmq is not set"
+        assert data.bar is not None, f"{data} has no bar yet"
+        bar_end_ts = data.bar.end_ts  # int64 ns since epoch
+
         pending: set[ComponentName] = {
             child.name for child in component.get_components()
         }
@@ -382,12 +393,12 @@ class DataBoy:
                 continue
             channel, topic, payload, msg_ts = msg
             component_name = topic
-            signals_bar_end_ts: float = payload["bar_end_ts"]
-            if signals_bar_end_ts != data.end_ts:
+            signals_bar_end_ts: int = payload["bar_end_ts"]
+            if signals_bar_end_ts != bar_end_ts:
                 self._logger.warning(
                     f"{self.name} dropped stale signals from '{component_name}' "
                     + f"(computed from the bar closed at ts={signals_bar_end_ts}, "
-                    + f"current bar closed at ts={data.end_ts}); "
+                    + f"current bar closed at ts={bar_end_ts}); "
                     + "its compute time (e.g. strategy.decide()/model.predict()/feature.transform()) "
                     + f"likely exceeds the {data.resolution} data resolution"
                 )
@@ -414,10 +425,12 @@ class DataBoy:
         latest_signals = {
             name: np.asarray(values).tolist() for name, values in signals.items()
         }
+        assert self._signals_zmq is not None, "signals zmq is not set"
+        assert data.bar is not None, f"{data} has no bar yet"
         self._signals_zmq.send(
             channel=PFundChannel.signal,
             topic=self._component.name,
-            data={"bar_end_ts": data.end_ts, "signals": latest_signals},
+            data={"bar_end_ts": data.bar.end_ts, "signals": latest_signals},
         )
 
     def _deliver(self, data: MarketData):
@@ -425,14 +438,18 @@ class DataBoy:
         try:
             component = self._component
             if data.category == DataCategory.MARKET_DATA:
-                if data.is_quote():
+                if isinstance(data, QuoteData):
                     component.on_quote(data)
-                elif data.is_tick():
+                elif isinstance(data, TickData):
                     component.on_tick(data)
-                elif data.is_bar():
+                elif isinstance(data, BarData):
                     component.on_bar(data)
                     # only process closed bar with primary resolution
-                    if data.is_closed() and data.resolution == component.resolution:
+                    if (
+                        data.bar is not None
+                        and data.bar.is_closed
+                        and data.resolution == component.resolution
+                    ):
                         component._update_data_df(data)
                         component.step(data)
             else:

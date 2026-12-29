@@ -39,7 +39,7 @@ classifiers = [
 requires-python = ">=3.13"
 dependencies = [
     "pfund-blocks>=0.0.8",
-    "pfund-kit>=0.1.27",
+    "pfund-kit>=0.1.28",
     "pfeed>=0.0.27",
     # "mtflow>=0.0.1.dev2",
     "apscheduler>=3.11.4",
@@ -68,6 +68,7 @@ torch = [
     "torch>=2.16.0",
     "safetensors>=0.8.0",
 ]
+plot = ["pfund-plot>=0.0.8"]
 # Trading Venues:
 # NOTE: trading venues are plugins, each one is a separate package named `pfund-xxx`.
 # An extra exists here only for an OFFICIALLY SUPPORTED trading venue, and it pins a verified version:
@@ -79,7 +80,7 @@ bybit = ["pfund-bybit[data]>=0.0.5"]
 
 [dependency-groups]
 dev = [
-    "afterpython[marimo]>=0.5.6",
+    "afterpython[marimo]>=0.6.0",
 ]
 
 [project.scripts]
@@ -103,7 +104,11 @@ build-backend = "uv_build"
 [tool.uv]
 # FIXME: set it back to "14 days" when the package is stable
 exclude-newer = "0 days"
-exclude-newer-package = { pfund-blocks = false, pfund-kit = false, pfeed = false, mtflow = false }
+exclude-newer-package = { pfund-blocks = false, pfund-kit = false, pfeed = false, pfund-plot = false, mtflow = false }
+
+[tool.uv.audit]
+# pillow (from the "plot" extra): ImageMath can crash on a crafted image, pfund doesn't use it. No fixed version yet
+ignore-until-fixed = ["GHSA-rr9w-vmjp-9cg9"]
 
 [tool.uv.build-backend]
 module-name = "pfund"

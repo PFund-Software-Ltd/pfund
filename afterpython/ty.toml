@@ -24,7 +24,8 @@ exclude = [
 
 [analysis]
 # mtflow is an optional dependency (not installed by default), imported only for typing / lazily
-allowed-unresolved-imports = ["mtflow", "mtflow.**"]
+# pfund_plot is only needed by pf.plt, which says how to install it
+allowed-unresolved-imports = ["mtflow", "mtflow.**", "pfund_plot", "pfund_plot.**"]
 
 [terminal]
 # exit with an error on warnings too, not only on errors

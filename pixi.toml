@@ -10,7 +10,7 @@ requires-pixi = ">=0.86.0"
 exclude-newer = "0d"
 
 [workspace.pypi-exclude-newer]
-exemptions = { afterpython = "*", uv_build = "*", pfund-blocks = "*", pfund-kit = "*", pfeed = "*", mtflow = "*" }
+exemptions = { afterpython = "*", uv_build = "*", pfund-blocks = "*", pfund-kit = "*", pfeed = "*", pfund-plot = "*", mtflow = "*" }
 
 [tasks]
 rmtree = { cmd = "scripts/worktree-remove.sh {{ name }}", args = ["name"] }
@@ -46,7 +46,7 @@ scripts = ["scripts/link-venv.sh"]
 
 [pypi-dependencies]
 pfund-blocks = ">=0.0.8"
-pfund-kit = ">=0.1.27"
+pfund-kit = ">=0.1.28"
 pfeed = ">=0.0.27"
 # mtflow = ">=0.0.1.dev2"
 apscheduler = ">=3.11.4"
@@ -69,6 +69,7 @@ joblib = ">=1.6.0"
 scikit-learn = ">=1.10.0"
 torch = ">=2.16.0"
 safetensors = ">=0.8.0"
+pfund-plot = ">=0.0.8"
 # Trading Venues:
 # NOTE: trading venues are plugins, each one is a separate package named `pfund-xxx`.
 # An extra exists here only for an OFFICIALLY SUPPORTED trading venue, and it pins a verified version:
@@ -82,7 +83,7 @@ pfund-bybit = { version = ">=0.0.5", extras = ["data"] }
 
 [feature.dev.pypi-dependencies]
 pfund = { path = ".", editable = true }
-afterpython = { version = ">=0.5.6", extras = ["marimo"] }
+afterpython = { version = ">=0.6.0", extras = ["marimo"] }
 vectorbt = { version = ">=1.2.2", env-markers = "python_version < '3.15'" }
 # TEMP
 # pfeed = { path = "../pfeed", editable = true }

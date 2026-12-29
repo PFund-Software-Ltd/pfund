@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     # need these imports to support IDE hints:
+    import pfund_plot as plt
     from pfund_blocks.entities.venues.venue_base import VenueConfig
     from pfund_bybit import Bybit as Bybit
 
@@ -46,6 +47,8 @@ def __getattr__(name: str):
         import pfund.hub as hub
 
         return hub
+    elif name == "plt":
+        return _import_pfund_plot()
     elif name == "VenueConfig":
         from pfund_blocks.entities.venues.venue_base import VenueConfig
 
@@ -128,6 +131,21 @@ def __getattr__(name: str):
     raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 
+def _import_pfund_plot():
+    """Imports pfund_plot, so that pf.plt is the same as `import pfund_plot as plt`."""
+    try:
+        import pfund_plot as plt
+    except ModuleNotFoundError as err:
+        # only rewrite the error if pfund_plot itself is missing, not a broken import inside it
+        if err.name != "pfund_plot":
+            raise
+        raise ModuleNotFoundError(
+            "pf.plt requires 'pfund-plot', install it with: pip install \"pfund[plot]\"",
+            name=err.name,
+        ) from err
+    return plt
+
+
 def _import_official_venue(module: str, venue: str):
     """Imports an official trading venue class (e.g. pf.Bybit) from its plugin, e.g. module="pfund_bybit".
 
@@ -144,6 +162,7 @@ def _import_official_venue(module: str, venue: str):
 __all__ = (  # noqa: RUF022
     "__version__",
     "hub",
+    "plt",
     "configure",
     "get_config",
     "configure_logging",

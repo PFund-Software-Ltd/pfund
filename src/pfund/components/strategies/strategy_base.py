@@ -1,4 +1,3 @@
-# ty: ignore[invalid-argument-type,missing-argument,missing-attribute,missing-union-attribute,unresolved-reference]  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, overload, override
@@ -294,16 +293,16 @@ class BaseStrategy(ComponentMixin, ABC, metaclass=MetaStrategy):
         match update:
             case BalanceUpdate():
                 self._portfolio_manager.on_balance_update(update)
-                self.on_balance(account, self.balances[account_name])
+                self.on_balance(account, self.balances[account_name][update.currency])
             case PositionUpdate():
                 self._portfolio_manager.on_position_update(update)
-                self.on_position(account, self.positions[account_name])
+                self.on_position(account, self.positions[account_name][update.product])
             case OrderUpdate():
-                self._order_manager.on_order_update(update)
-                self.on_order(order.account, order, type_)  # noqa: F821  # TODO: live trading
+                self._order_manager.on_order_update(update)  # ty: ignore[missing-attribute]  # TODO: live trading
+                self.on_order(order.account, order, type_)  # noqa: F821  # ty: ignore[unresolved-reference]  # TODO: live trading
             case TradeUpdate():
-                self._order_manager.on_trade_update(update)
-                self.on_trade(order.account, trade, type_)  # noqa: F821  # TODO: live trading
+                self._order_manager.on_trade_update(update)  # ty: ignore[missing-attribute]  # TODO: live trading
+                self.on_trade(order.account, trade, type_)  # noqa: F821  # ty: ignore[unresolved-reference]  # TODO: live trading
 
     @override
     def _get_default_signal_cols(self, num_cols: int) -> list[str]:
@@ -339,10 +338,12 @@ class BaseStrategy(ComponentMixin, ABC, metaclass=MetaStrategy):
         if not isinstance(orders, list):
             orders = [orders]
         if self._databoy.is_using_zmq():
-            self._databoy._data_zmq.send(...)  # TODO: draft only
+            # TODO: draft only
+            self._databoy._data_zmq.send(...)  # ty: ignore[invalid-argument-type,missing-argument,missing-union-attribute]
         else:
             venue = self.get_venue(account.venue)
-            venue._run_coroutine_threadsafe(venue.place_orders, args=(orders,))
+            # TODO: live trading, BaseVenue has neither of the two methods
+            venue._run_coroutine_threadsafe(venue.place_orders, args=(orders,))  # ty: ignore[missing-attribute]
         return orders
 
     # TODO

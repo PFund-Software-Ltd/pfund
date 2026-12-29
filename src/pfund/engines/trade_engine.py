@@ -1,4 +1,3 @@
-# ty: ignore[invalid-argument-type,missing-attribute]  # TEMP: unfinished event-driven/live code, remove once the event-driven flow is fixed
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal, cast, override
@@ -6,6 +5,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast, override
 if TYPE_CHECKING:
     from mtflow.tracking.run import MTFlowRun
     from pfeed.engine import DataEngine
+    from pfeed.market.feed import MarketFeed
     from pfeed.streaming.zeromq import ZeroMQ
     from pfund_blocks.datas import BaseData, MarketData
     from pfund_blocks.entities import BaseAccount, BaseVenue
@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
     from pfund.data_config import DataConfig
     from pfund.engines.base_engine import DataRangeDict
-    from pfund.typing import Component
+    from pfund.typing import Component, ComponentProxy
 
 import logging
 import queue
@@ -153,10 +153,13 @@ class TradeEngine(
             if data.category != DataCategory.MARKET_DATA:
                 raise NotImplementedError(f"Unhandled data type: {type(data)}")
             data = cast("MarketData", data)
-            feed = self._data_engine.add_feed(
-                data_source=data.source,
-                data_category=data.category,
-                num_workers=config.num_stream_workers,
+            feed = cast(
+                "MarketFeed[Any, Any, Any, Literal[True]]",
+                self._data_engine.add_feed(
+                    data_source=data.source,
+                    data_category=data.category,
+                    num_workers=config.num_stream_workers,
+                ),
             )
             if data.resolution.is_bar():
                 # bar data is stored so that the data df can be rebuilt after a restart,
@@ -274,7 +277,7 @@ class TradeEngine(
         callback receives the Ray workers' outputs too.
         """
 
-        def _has_any_remote_component(component: Component) -> bool:
+        def _has_any_remote_component(component: Component | ComponentProxy) -> bool:
             for _component in component.get_components():
                 if _component.is_remote() or _has_any_remote_component(_component):
                     return True
@@ -323,9 +326,10 @@ class TradeEngine(
                     # TEMP
                     print("worker recv:", channel, topic, data, msg_ts)
 
-                    venue = self.get_venue(...)
-                    venue._run_coroutine_threadsafe(
-                        func=venue.place_orders,
+                    # TODO: draft only, BaseVenue has neither of the two methods
+                    venue = self.get_venue(...)  # ty: ignore[invalid-argument-type]
+                    venue._run_coroutine_threadsafe(  # ty: ignore[missing-attribute]
+                        func=venue.place_orders,  # ty: ignore[missing-attribute]
                         args=(...,),
                         kwargs={...},
                     )
@@ -356,9 +360,9 @@ class TradeEngine(
                     case PositionUpdate():
                         self._portfolio_manager.on_position_update(update)
                     case OrderUpdate():
-                        self._order_manager.on_order_update(update)
+                        self._order_manager.on_order_update(update)  # ty: ignore[missing-attribute]  # TODO: live trading
                     case TradeUpdate():
-                        self._order_manager.on_trade_update(update)
+                        self._order_manager.on_trade_update(update)  # ty: ignore[missing-attribute]  # TODO: live trading
 
                 # publish outward: ZMQ path sends on the proxy's XPUB sender (this thread
                 # solely owns that socket); local path delivers in-process to strategies.
@@ -388,7 +392,8 @@ class TradeEngine(
 
         def _fetch(venue: BaseVenue, func_name: str, account: BaseAccount):
             func = getattr(venue, func_name)
-            venue._run_coroutine_threadsafe(func, args=(account,))
+            # TODO: live trading, not in BaseVenue
+            venue._run_coroutine_threadsafe(func, args=(account,))  # ty: ignore[missing-attribute]
 
         pairs = [(v, a) for v in self._venues.values() for a in v.accounts.values()]
         for func_name in ("get_balances", "get_positions", "get_orders", "get_trades"):
@@ -538,7 +543,7 @@ class TradeEngine(
         self._updates_thread = Thread(target=self._run_updates_loop, daemon=True)
         self._updates_thread.start()
         for venue in self._venues.values():
-            venue.start()
+            venue.start()  # ty: ignore[missing-attribute]  # TODO: live trading, not in BaseVenue
         self._get_trading_states()  # initial fetch
         self._scheduler.start()
 
@@ -546,7 +551,7 @@ class TradeEngine(
         if self._scheduler.running:
             self._scheduler.shutdown(wait=False)
         for venue in self._venues.values():
-            venue.stop()
+            venue.stop()  # ty: ignore[missing-attribute]  # TODO: live trading, not in BaseVenue
         if self._data_engine:
             self._data_engine.end()
         # join both loops before touching their sockets, each exits within its poll/timeout window
