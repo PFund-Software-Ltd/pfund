@@ -17,6 +17,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or PR stops the older run
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Job 1: Lint and Format Check
   # Runs the same ruff hooks (version, args) as prek does locally

@@ -16,6 +16,11 @@ on:
   # Allow manual runs from the Actions tab
   workflow_dispatch:
 
+# A newer push to the same branch or PR stops the older run
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   codeql:
     # Code scanning is free for public repos only, so private repos are skipped.
