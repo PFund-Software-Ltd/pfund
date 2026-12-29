@@ -31,3 +31,17 @@ def test_import_time_within_budget():
         f"`import pfund` took {import_time:.3f}s, budget is {IMPORT_TIME_BUDGET}s; "
         "run `python -X importtime -c 'import pfund'` to find the slow import"
     )
+
+
+def test_storage_layer_does_not_import_component_classes():
+    """Components import _pfeed_source to store their artifacts, the other way round would be an import cycle."""
+    code = """
+import sys
+import pfund._pfeed_source.source, pfund._pfeed_source.component.data_model
+prefixes = ("pfund.components", "pfund.backtest._mixins", "pfund.typing")
+print(*[name for name in sys.modules if name.startswith(prefixes)])
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, check=True
+    )
+    assert result.stdout.split() == []

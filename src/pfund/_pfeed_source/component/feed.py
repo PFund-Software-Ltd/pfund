@@ -9,11 +9,11 @@ if TYPE_CHECKING:
     from pfeed.io.base_io import BaseIO, DatasetKey
     from pfeed.io.blob_io import BlobIO
 
+    from pfund._pfeed_source.component.artifact_component import ArtifactComponent
     from pfund._pfeed_source.component.data_handler import (
         ArtifactMetadata,
         PFundComponentDataHandler,
     )
-    from pfund.typing import Component
 
 import polars as pl
 from pfeed.base.requests.base_request import BaseRequest
@@ -53,7 +53,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
     # NOTE: an instance method (unlike pfeed's classmethod), it falls back to the project/run set by set_run()
     def create_data_model(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType | str,
         checkpoint_step: int | None = None,
         project: str | None = None,
@@ -80,7 +80,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
 
     def _validate_inputs(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType,
         checkpoint_step: int | None,
     ):
@@ -114,7 +114,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
 
     def load_metadata(
         self,
-        component: Component,
+        component: ArtifactComponent,
         *,
         project: str | None = None,
         run: str | None = None,
@@ -138,7 +138,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
 
     def save_artifact(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType | str,
         *,
         artifact: pl.DataFrame | pl.LazyFrame | bytes,
@@ -178,7 +178,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
 
     def resolve_artifact_path(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType | str,
         *,
         checkpoint_step: int | None = None,
@@ -196,7 +196,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
 
     def resolve_artifact_key(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType | str,
         artifact_path: str | Path,
         *,
@@ -220,7 +220,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
     @overload
     def load_artifact(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType | str,
         *,
         project: str | None = ...,
@@ -233,7 +233,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
     @overload
     def load_artifact(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType | str,
         *,
         project: str | None = ...,
@@ -245,7 +245,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
 
     def load_artifact(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType | str,
         *,
         project: str | None = None,
@@ -321,7 +321,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
 
     @staticmethod
     def _log_loaded(
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType,
         path: Path,
         metadata: ArtifactMetadata | None,
@@ -355,7 +355,7 @@ class PFundComponentFeed[PipelineT: bool = Literal[False]](
 
     def _create_data_handler(
         self,
-        component: Component,
+        component: ArtifactComponent,
         artifact_type: ArtifactType,
         *,
         project: str | None = None,

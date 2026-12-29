@@ -18,6 +18,7 @@ import polars as pl
 
 from pfund.backtest._mixins import portfolio_backtest_mixin, product_backtest_mixin
 from pfund.backtest._mixins.backtest_mixin import BacktestMixin
+from pfund.columns import CHUNK_COL
 from pfund.enums import BacktestMode
 
 
@@ -109,8 +110,8 @@ class BacktestStrategyMixin(BacktestMixin):
     Adopted onto a strategy via ``BacktestStrategyMixin._adopt(strategy)``.
     """
 
-    # column telling apart the standalone backtests (chunks) in a strategy's backtest df, 0 for an unchunked run
-    CHUNK_COL: ClassVar[str] = "chunk_num"
+    # see pfund.columns
+    CHUNK_COL: ClassVar[str] = CHUNK_COL
 
     @override
     def _init_backtest_state(self) -> None:
