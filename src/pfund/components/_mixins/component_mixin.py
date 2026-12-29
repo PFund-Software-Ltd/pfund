@@ -189,6 +189,88 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
 
     add_market_data = add_data
 
+    def _get_siblings_of(
+        self, component: Component | ActorProxy[Any]
+    ) -> dict[str, Any]:
+        """This component's strategies, models or features, whichever the given component is added to."""
+        component_type = component.component_type
+        if component_type == ComponentType.strategy:
+            from pfund.components.strategies.strategy_base import BaseStrategy
+
+            assert isinstance(self, BaseStrategy), (
+                f"only a strategy can add a sub-strategy, '{self.name}' is a {self.component_type}"
+            )
+            return cast("dict[str, Any]", self.strategies)
+        if component_type == ComponentType.model:
+            return cast("dict[str, Any]", self.models)
+        if component_type == ComponentType.feature:
+            return cast("dict[str, Any]", self.features)
+        raise ValueError(
+            f"{component_type} '{component.__class__.__name__}' is not a strategy, model or feature"
+        )
+
+    def _assert_can_readd(
+        self,
+        component: Component,
+        *,
+        resolution: str,
+        name: str,
+        df_form: Literal["wide", "long"] | None,
+        load: bool | str | Path | None,
+        ray_kwargs: dict[str, Any],
+    ) -> None:
+        """Raises if a local component that was already added can't be added to this component too.
+
+        A shared component keeps the setup it was first added with, so any argument passed again must match it.
+
+        Raises:
+            ValueError: the component is from another engine, would create a cycle, or an argument differs.
+        """
+        if component._context is not self.context:
+            raise ValueError(
+                f"{component.component_type} '{component.name}' belongs to another engine "
+                + "and cannot be shared across engines"
+            )
+        if component is self or any(
+            uid == self._uid for _, uid in component._get_descendants()
+        ):
+            raise ValueError(
+                f"cannot add {component.component_type} '{component.name}' to '{self.name}': "
+                + "would create a cycle in the component graph"
+            )
+        if name and name != component.name:
+            raise ValueError(
+                f"{component.component_type} '{component.name}' is already added with name "
+                + f"'{component.name}', cannot re-add with name '{name}'"
+            )
+        if resolution and Resolution(resolution) != component.resolution:
+            raise ValueError(
+                f"{component.component_type} '{component.name}' is already added with resolution "
+                + f"{component.resolution!r}, cannot re-add with resolution {Resolution(resolution)!r}"
+            )
+        if df_form is not None and df_form != component.df_form:
+            raise ValueError(
+                f"{component.component_type} '{component.name}' is already added with df_form "
+                + f"{component.df_form!r}, cannot re-add with df_form {df_form!r}"
+            )
+        if component.component_type == ComponentType.model and load is not None:
+            existing_load = cast("BaseModel", component)._load_path
+            is_same_load = (
+                (type(load) is type(existing_load) and load == existing_load)
+                if isinstance(load, bool) or isinstance(existing_load, bool)
+                else Path(load) == Path(existing_load)
+            )
+            if not is_same_load:
+                raise ValueError(
+                    f"{component.component_type} '{component.name}' is already added with load="
+                    + f"{existing_load!r}, cannot re-add with load={load!r}"
+                )
+        if ray_kwargs:
+            raise ValueError(
+                f"{component.component_type} '{component.name}' is already added as a local component "
+                + "and cannot be converted to a remote Ray actor"
+            )
+
     def _add_component[ComponentT: Component](
         self,
         component: ComponentT | ActorProxy[ComponentT],
@@ -214,69 +296,19 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
         # NOTE: use the component_type attribute, not is_strategy() etc., because on an
         # ActorProxy a method call goes through __getattr__ and creates the Ray actor
         component_type = component.component_type
-        if component_type == ComponentType.strategy:
-            from pfund.components.strategies.strategy_base import BaseStrategy
-
-            assert isinstance(self, BaseStrategy), (
-                f"only a strategy can add a sub-strategy, '{self.name}' is a {self.component_type}"
-            )
-            components = self.strategies
-        elif component_type == ComponentType.model:
-            components = self.models
-        elif component_type == ComponentType.feature:
-            components = self.features
-        else:
-            raise ValueError(
-                f"{component_type} '{component.__class__.__name__}' is not a strategy, model or feature"
-            )
+        components = self._get_siblings_of(component)
 
         is_proxy = isinstance(component, ActorProxy)
         is_hydrated_local = not is_proxy and component._is_hydrated()
         if is_hydrated_local:
-            if component._context is not self.context:
-                raise ValueError(
-                    f"{component.component_type} '{component.name}' belongs to another engine "
-                    + "and cannot be shared across engines"
-                )
-            if component is self or any(
-                uid == self._uid for _, uid in component._get_descendants()
-            ):
-                raise ValueError(
-                    f"cannot add {component.component_type} '{component.name}' to '{self.name}': "
-                    + "would create a cycle in the component graph"
-                )
-            if name and name != component.name:
-                raise ValueError(
-                    f"{component.component_type} '{component.name}' is already added with name "
-                    + f"'{component.name}', cannot re-add with name '{name}'"
-                )
-            if resolution and Resolution(resolution) != component.resolution:
-                raise ValueError(
-                    f"{component.component_type} '{component.name}' is already added with resolution "
-                    + f"{component.resolution!r}, cannot re-add with resolution {Resolution(resolution)!r}"
-                )
-            if df_form is not None and df_form != component.df_form:
-                raise ValueError(
-                    f"{component.component_type} '{component.name}' is already added with df_form "
-                    + f"{component.df_form!r}, cannot re-add with df_form {df_form!r}"
-                )
-            if component_type == ComponentType.model and load is not None:
-                existing_load = cast("BaseModel", component)._load_path
-                is_same_load = (
-                    (type(load) is type(existing_load) and load == existing_load)
-                    if isinstance(load, bool) or isinstance(existing_load, bool)
-                    else Path(load) == Path(existing_load)
-                )
-                if not is_same_load:
-                    raise ValueError(
-                        f"{component.component_type} '{component.name}' is already added with load="
-                        + f"{existing_load!r}, cannot re-add with load={load!r}"
-                    )
-            if ray_kwargs:
-                raise ValueError(
-                    f"{component.component_type} '{component.name}' is already added as a local component "
-                    + "and cannot be converted to a remote Ray actor"
-                )
+            self._assert_can_readd(
+                cast("Component", component),
+                resolution=resolution,
+                name=name,
+                df_form=df_form,
+                load=load,
+                ray_kwargs=ray_kwargs,
+            )
 
         component_name = (
             component.name if is_proxy or is_hydrated_local else name or component.name
@@ -336,7 +368,7 @@ class ComponentMixin(DataFrameMixin, ArtifactMixin, ComponentBaseMixin):
                 ),
             )
 
-        cast("dict[str, Any]", components)[component.name] = component
+        components[component.name] = component
         self.logger.debug(f"{self.name} added {component.name}")
         return component
 
