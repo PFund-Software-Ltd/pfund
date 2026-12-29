@@ -131,6 +131,23 @@ class SplitRecipe(PydanticModel):
         Args:
             dataset_splits: the user's input.
             split_resolution: bar size of the grid the splits are cut on, from the backtest engine settings.
+
+        Examples:
+            >>> SplitRecipe.from_input(721, split_resolution="1d").method
+            Holdout(train=0.7, val=0.2, test=0.1)
+
+            A missing third ratio takes the remainder:
+
+            >>> SplitRecipe.from_input({"train": 0.5, "val": 0.25}, split_resolution="1d").method
+            Holdout(train=0.5, val=0.25, test=0.25)
+
+            Cross-validation, after a sealed test tail:
+
+            >>> from pfund.backtest.cv.cross_validation import WalkForward
+            >>> splits = {"test": 0.1, "folds": WalkForward(n_splits=3)}
+            >>> recipe = SplitRecipe.from_input(splits, split_resolution="1d")
+            >>> recipe.label, recipe.cv_test
+            ('WalkForward', 0.1)
         """
         from pfund_blocks.resolution import Resolution
 
