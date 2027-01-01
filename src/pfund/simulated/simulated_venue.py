@@ -18,7 +18,7 @@ from pfund_blocks.entities import BaseMarket, BaseVenue
 from pfund_blocks.entities.venues.venue_base import VenueConfig
 from pfund_blocks.enums.env import Environment
 
-from pfund.simulated import SimulatedAccount
+from pfund.simulated.simulated_account import SimulatedAccount
 
 
 def sandbox_only[S: SimulatedVenue, **P, R](
