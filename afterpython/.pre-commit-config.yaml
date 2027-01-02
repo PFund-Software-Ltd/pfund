@@ -45,6 +45,17 @@ repos:
     stages:
     - pre-commit
 - repo: local
+  hooks:
+  # lints the GitHub workflows and dependabot.yml (arbitre has no official pre-commit hook).
+  # also checks the scripts in `run:` if shellcheck is installed
+  - id: arbitre
+    name: arbitre
+    entry: uvx arbitre@3.3.0
+    language: system
+    files: ^(\.github/workflows/.*\.ya?ml|\.github/dependabot\.ya?ml|(.*/)?action\.ya?ml)$
+    stages:
+    - pre-commit
+- repo: local
   # not the official hook (astral-sh/ty-pre-commit), at least for now: it runs `uv check`,
   # which always type checks against its own environment built from pyproject.toml,
   # so packages only installed by e.g. pixi (like pytest in a pixi feature) can't be found.

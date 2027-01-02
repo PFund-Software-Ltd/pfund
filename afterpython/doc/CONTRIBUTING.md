@@ -87,6 +87,7 @@ CI runs these on every pull request:
 | Check | Command |
 | --- | --- |
 | Lint and format | `pixi run ap prek run --all-files ruff-check ruff-format` |
+| GitHub workflows | `pixi run ap prek run --all-files arbitre` |
 | Types | `pixi run ap check` |
 | Tests | `pixi run test` |
 | Dependencies | `uv run --isolated --locked --all-extras --python 3.13 --with deptry==0.25.1 deptry src` |

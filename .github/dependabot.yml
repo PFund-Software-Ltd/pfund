@@ -10,6 +10,9 @@ updates:
     schedule:
       # Check for updates monthly (less noisy than weekly)
       interval: "monthly"
+    # Skip releases younger than a week, a bad or compromised one is usually found by then
+    cooldown:
+      default-days: 7
     labels:
       - "dependencies"
       - "github-actions"

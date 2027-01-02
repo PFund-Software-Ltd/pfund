@@ -26,6 +26,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or PR stops the older run
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -33,7 +38,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check for uv.lock
         if: hashFiles('uv.lock') == ''
@@ -41,7 +46,7 @@ jobs:
 
       - name: Install uv
         if: hashFiles('uv.lock') != ''
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Audit uv.lock
         # --frozen: audit uv.lock as it is, don't update it first

@@ -27,12 +27,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Projects without pixi
       - name: Install uv
         if: hashFiles('pixi.toml') == ''
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Run tests with uv
         # --upgrade ignores the versions in uv.lock (works without a uv.lock too)
@@ -56,7 +56,7 @@ jobs:
       # Projects with pixi
       - name: Set up pixi
         if: hashFiles('pixi.toml') != ''
-        uses: prefix-dev/setup-pixi@v0.11.3
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           pixi-version: v0.86.0
           # only install pixi itself, not the locked environments
