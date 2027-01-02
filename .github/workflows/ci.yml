@@ -24,15 +24,16 @@ concurrency:
 
 jobs:
   # Job 1: Lint and Format Check
-  # Runs the same ruff hooks (version, args) as prek does locally
+  # Runs the same ruff and arbitre hooks (version, args) as prek does locally
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Run ruff
         # fails if ruff-check finds issues or ruff-format would change a file
@@ -44,19 +45,24 @@ jobs:
           fi
           uvx prek run --config afterpython/.pre-commit-config.yaml --all-files --show-diff-on-failure ruff-check ruff-format
 
+      - name: Run arbitre
+        # lints the workflows and dependabot.yml, same hook (version, args) as prek runs locally
+        run: uvx prek run --config afterpython/.pre-commit-config.yaml --all-files arbitre
+
   # Job 1.1: Dependency Check
   # Fails if src/ imports a package that pyproject.toml doesn't declare, see [tool.deptry] there
   dependencies:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       # ray, in the extras, doesn't support python 3.15
       UV_PYTHON: '3.13'
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Run deptry
         # needs the project's environment: it reads which modules each installed package provides
@@ -68,19 +74,20 @@ jobs:
   # Determines whether to use pixi or uv based on pixi.toml presence
   detect-test-strategy:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       use_pixi: ${{ steps.check.outputs.use_pixi }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check for pixi.toml
         id: check
         run: |
           if [ -f "pixi.toml" ]; then
-            echo "use_pixi=true" >> $GITHUB_OUTPUT
+            echo "use_pixi=true" >> "$GITHUB_OUTPUT"
           else
-            echo "use_pixi=false" >> $GITHUB_OUTPUT
+            echo "use_pixi=false" >> "$GITHUB_OUTPUT"
           fi
 
   # Job 3.1: Test Suite - UV Workflow
@@ -89,6 +96,7 @@ jobs:
     needs: detect-test-strategy
     if: needs.detect-test-strategy.outputs.use_pixi == 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       matrix:
         python-version: ['3.13', '3.14', '3.15']
@@ -100,10 +108,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install dependencies
         # the package + all [dependency-groups] (e.g. test, dev), at the versions in uv.lock
@@ -139,10 +147,10 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up pixi
-        uses: prefix-dev/setup-pixi@v0.11.3
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           pixi-version: v0.86.0
           cache: true
@@ -176,6 +184,7 @@ jobs:
     if: always()
     needs: [detect-test-strategy, test-uv, test-pixi]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Check test results
         run: |
@@ -201,12 +210,13 @@ jobs:
   # Ensures the package can be built successfully
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Build package
         # --no-sources: build like it will be published, ignoring [tool.uv.sources] (local paths, git)
@@ -238,7 +248,7 @@ jobs:
 
       - name: Upload build artifacts
         # release.yml publishes exactly these files instead of building again
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
@@ -249,23 +259,24 @@ jobs:
   # (uv's .venv, or pixi's default environment when pixi.toml exists)
   typecheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Check for ty setup
         # No afterpython/ty.toml means ty isn't set up (and there's no ty hook), pass green.
         id: ty
         run: |
           if [ -f afterpython/ty.toml ]; then
-            echo "enabled=true" >> $GITHUB_OUTPUT
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "afterpython/ty.toml not found (ty not set up); skipping."
           fi
 
       - name: Install uv
         if: steps.ty.outputs.enabled == 'true' && hashFiles('pixi.toml') == ''
-        uses: astral-sh/setup-uv@v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Run ty (uv)
         # the package + all [dependency-groups] (incl. afterpython itself), at the versions in uv.lock
@@ -276,7 +287,7 @@ jobs:
 
       - name: Set up pixi
         if: steps.ty.outputs.enabled == 'true' && hashFiles('pixi.toml') != ''
-        uses: prefix-dev/setup-pixi@v0.11.3
+        uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
         with:
           pixi-version: v0.86.0
           cache: true
